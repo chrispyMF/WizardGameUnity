@@ -269,7 +269,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 15eb7a4af6ac34352a24d859c527a8a0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::MouseLook
+  player: {fileID: 1173414461}
+  cameraHolder: {fileID: 330860971}
   mouseSensitivity: 1
+  headClamp: 89
 --- !u!1 &330860971
 GameObject:
   m_ObjectHideFlags: 0
