@@ -16,6 +16,7 @@ public class PlayerController : MonoBehaviour
     
     private InputAction moveAction;
     private InputAction jumpAction;
+    private InputAction sprintAction;
 
     private Rigidbody rb;
     private float height;
@@ -23,9 +24,11 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private LayerMask groundLayer;
     
     [Header("Movement Settings")]
-    [SerializeField] private float moveSpeed = 500f;
+    [SerializeField] private float moveSpeed = 8f;
 
-    [SerializeField] private float accelerationSpeed = 100f;
+    private float sprintModifier = 1.75f;
+
+    [SerializeField] private float accelerationSpeed = 60f;
     
     [SerializeField] private float jumpForce = 10f;
     private bool jumpQueued = false;
@@ -35,6 +38,7 @@ public class PlayerController : MonoBehaviour
     {
         moveAction = InputSystem.actions.FindAction("Move");
         jumpAction = InputSystem.actions.FindAction("Jump");
+        sprintAction = InputSystem.actions.FindAction("Sprint");
         
         rb = GetComponent<Rigidbody>();
         rb.freezeRotation = true;
@@ -78,6 +82,19 @@ public class PlayerController : MonoBehaviour
             state = MovementState.Airborne;
         }
         
+        // Check if the shift key is held and adjust the
+        // amount of movement going to be performed this frame
+        bool isSprinting = sprintAction.IsPressed();
+        float currentSpeed;
+        if (isSprinting)
+        {
+            currentSpeed = moveSpeed * sprintModifier;
+        }
+        else
+        {
+            currentSpeed = moveSpeed;
+        }
+        
         // Each movement from the input is in global x and z direction
         // Multiplying each part by local transform vectors will generate a vector that points in the
         // Local direction of where the player wants to go
@@ -91,7 +108,7 @@ public class PlayerController : MonoBehaviour
         moveDirection.Normalize();
         
         // The end position that the player will be at after moving
-        Vector3 targetVelocity = moveDirection * moveSpeed;
+        Vector3 targetVelocity = moveDirection * currentSpeed;
         
         // Moving with wasd doesn't touch vertical axis, so when using the current velocity
         // we have to make sure that its only the horizontal and not both horizontal + vertical
@@ -109,7 +126,6 @@ public class PlayerController : MonoBehaviour
     void AirborneMovement()
     {
         // If in the air, shoot a ray towards the ground
-        float rayOffset = 0.2f;
         float castDist = 0.35f;
         Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
         RaycastHit groundHit;
