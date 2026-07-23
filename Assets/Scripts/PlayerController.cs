@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using System.Collections;
@@ -18,6 +19,8 @@ public class PlayerController : MonoBehaviour
 
     private Rigidbody rb;
     private float height;
+
+    [SerializeField] private LayerMask groundLayer;
     
     [Header("Movement Settings")]
     [SerializeField] private float moveSpeed = 500f;
@@ -69,7 +72,8 @@ public class PlayerController : MonoBehaviour
         // Perform the jump and set the current state to airborne
         if (jumpQueued)
         {
-            rb.linearVelocity += new Vector3(0, jumpForce, 0);
+            Vector3 tempV = rb.linearVelocity;
+            rb.linearVelocity = new Vector3(tempV.x, jumpForce, tempV.z);
             jumpQueued = false;
             state = MovementState.Airborne;
         }
@@ -94,7 +98,7 @@ public class PlayerController : MonoBehaviour
         Vector3 currentVelocity = rb.linearVelocity;
         Vector3 currentHorizontalVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
         
-        // 
+        // Smoothly move towards the goal ending distance this frame
         Vector3 newHorizontalVelocity = Vector3.MoveTowards(currentHorizontalVelocity, targetVelocity, 
             accelerationSpeed * Time.fixedDeltaTime);
         
@@ -105,17 +109,29 @@ public class PlayerController : MonoBehaviour
     void AirborneMovement()
     {
         // If in the air, shoot a ray towards the ground
-        Ray groundRay = new Ray(transform.position - new Vector3(0, height / 2, 0), Vector3.down);
-        Debug.DrawRay(groundRay.origin, groundRay.direction, Color.red, 2f);
-        
-        // If the ray hits something and the distance from the origin of the ray
-        // to that object is less than 0.2m and jump is queued
-        // player is grounded and jumpQueued can be set back to false;
+        float rayOffset = 0.2f;
+        float castDist = 0.35f;
+        Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
         RaycastHit groundHit;
-        if (Physics.Raycast(groundRay, out groundHit))
+        
+        // If the sphere hits something and the distance from the origin of the ray
+        // to that object is less than 0.2m and jump is queued
+        // player is grounded and jumpQueued can be set back to false
+        if (Physics.SphereCast(origin, height / 4, Vector3.down, out groundHit, castDist, groundLayer) && rb.linearVelocity.y <= 0)
         {
             Debug.Log(groundHit.distance);
-            if (groundHit.distance < 0.2f && rb.linearVelocity.y <= 0)
+            
+            // If the player is spamming space, jump is going to be queued for n+1 frame so
+            // The player needs to jump again in order to prevent the input from being nullified
+            if (jumpQueued)
+            {
+                // Directly set velocity vector in the y direction in order
+                // to prevent a small weak jump being processed due to player falling
+                Vector3 tempV = rb.linearVelocity;
+                rb.linearVelocity = new Vector3(tempV.x, jumpForce, tempV.z);
+                jumpQueued = false;
+            }
+            else
             {
                 state = MovementState.Grounded;
             }

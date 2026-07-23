@@ -493,7 +493,7 @@ GameObject:
   - component: {fileID: 968927558}
   - component: {fileID: 968927557}
   - component: {fileID: 968927556}
-  m_Layer: 0
+  m_Layer: 3
   m_Name: Ground
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -723,8 +723,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7149836caa8954bb3b18684139177f3f, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerController
+  groundLayer:
+    serializedVersion: 2
+    m_Bits: 8
   moveSpeed: 8
   accelerationSpeed: 60
+  jumpForce: 10
 --- !u!54 &1173414467
 Rigidbody:
   m_ObjectHideFlags: 0
@@ -764,7 +768,7 @@ GameObject:
   - component: {fileID: 2050867115}
   - component: {fileID: 2050867114}
   - component: {fileID: 2050867113}
-  m_Layer: 0
+  m_Layer: 3
   m_Name: Cube
   m_TagString: Untagged
   m_Icon: {fileID: 0}
