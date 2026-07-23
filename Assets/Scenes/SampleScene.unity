@@ -727,6 +727,9 @@ MonoBehaviour:
     serializedVersion: 2
     m_Bits: 8
   moveSpeed: 8
+  sprintModifier: 1.75
+  crouchModifier: 0.6
+  crouchShrinkSpeed: 4
   accelerationSpeed: 60
   jumpForce: 10
 --- !u!54 &1173414467

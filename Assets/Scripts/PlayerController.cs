@@ -17,16 +17,26 @@ public class PlayerController : MonoBehaviour
     private InputAction moveAction;
     private InputAction jumpAction;
     private InputAction sprintAction;
+    private InputAction crouchAction;
 
+    private CapsuleCollider playerCollider;
     private Rigidbody rb;
+    private Transform camTransform;
     private float height;
+    private float crouchHeight;
+    private float cameraHeight;
+    private float cameraCrouchHeight;
 
     [SerializeField] private LayerMask groundLayer;
     
     [Header("Movement Settings")]
     [SerializeField] private float moveSpeed = 8f;
 
-    private float sprintModifier = 1.75f;
+    [SerializeField] private float sprintModifier = 1.75f;
+
+    [SerializeField] private float crouchModifier = 0.75f;
+
+    [SerializeField] private float crouchShrinkSpeed = 0.2f;
 
     [SerializeField] private float accelerationSpeed = 60f;
     
@@ -36,19 +46,31 @@ public class PlayerController : MonoBehaviour
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
     {
+        // Input assignments
         moveAction = InputSystem.actions.FindAction("Move");
         jumpAction = InputSystem.actions.FindAction("Jump");
         sprintAction = InputSystem.actions.FindAction("Sprint");
+        crouchAction = InputSystem.actions.FindAction("Crouch");
         
+        // Component gathering
         rb = GetComponent<Rigidbody>();
+        playerCollider = GetComponent<CapsuleCollider>();
+        
+        // Physics changes
         rb.freezeRotation = true;
-        height = GetComponent<MeshRenderer>().bounds.size.y;
         Physics.gravity *= 2;
+        
+        // Useful variables
+        height = playerCollider.height;
+        crouchHeight = height / 2f;
+        cameraHeight = Camera.main.transform.localPosition.y;
+        cameraCrouchHeight = cameraHeight / 2f;
+        camTransform = Camera.main.transform;
         
         state = MovementState.Grounded;
     }
 
-    // Update is called once per frame
+    // FixedUpdate handles all of the player physics
     void FixedUpdate()
     {
         switch (state)
@@ -58,7 +80,8 @@ public class PlayerController : MonoBehaviour
             case MovementState.Sliding: SlidingMovement(); break;
         }
     }
-
+    
+    // Update handles some of the physics and such
     void Update()
     {
         // If the player jumps this frame, jump action gets queued
@@ -82,18 +105,38 @@ public class PlayerController : MonoBehaviour
             state = MovementState.Airborne;
         }
         
-        // Check if the shift key is held and adjust the
-        // amount of movement going to be performed this frame
+        // This is genuinely shit code but it works so idc
         bool isSprinting = sprintAction.IsPressed();
-        float currentSpeed;
-        if (isSprinting)
+        bool isCrouching = crouchAction.IsPressed();
+        // By default, the player is walking so the movespeed is default
+        float currentSpeed = moveSpeed;
+        // Set the targeted height to change to depending on if player crouched or not
+        float crouchTarget = isCrouching ? crouchHeight : height;
+        float cameraTarget = isCrouching ? cameraCrouchHeight : cameraHeight;
+        // Every frame, increase the amount of movement towards the targeted height calculated before
+        float heightStep = Mathf.MoveTowards(playerCollider.height, crouchTarget, crouchShrinkSpeed * Time.fixedDeltaTime);
+        float cameraHeightStep = Mathf.MoveTowards(camTransform.localPosition.y, cameraTarget,
+            crouchShrinkSpeed * Time.fixedDeltaTime);
+        // Move the camera and shrink collider for crouching
+        camTransform.localPosition = new Vector3(camTransform.localPosition.x, cameraHeightStep, camTransform.localPosition.z);
+        SetColliderHeight(heightStep);
+        
+        // After checking that, if the player is sprinting + crouching, slide
+        if (isSprinting && isCrouching)
+        {
+            state = MovementState.Sliding;
+        }
+        // Just sprinting? Increase movespeed
+        else if (isSprinting)
         {
             currentSpeed = moveSpeed * sprintModifier;
         }
-        else
+        // Just crouching? Decrease movespeed
+        else if (isCrouching)
         {
-            currentSpeed = moveSpeed;
+            currentSpeed = moveSpeed * crouchModifier;
         }
+        
         
         // Each movement from the input is in global x and z direction
         // Multiplying each part by local transform vectors will generate a vector that points in the
@@ -157,5 +200,11 @@ public class PlayerController : MonoBehaviour
     void SlidingMovement()
     {
         
+    }
+
+    private void SetColliderHeight(float newHeight)
+    {
+        playerCollider.height = newHeight;
+        playerCollider.center = new Vector3(0, (newHeight - height) / 2, 0);
     }
 }
