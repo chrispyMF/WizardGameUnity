@@ -119,7 +119,7 @@ public class PlayerController : MonoBehaviour
         // player is grounded and jumpQueued can be set back to false
         if (Physics.SphereCast(origin, height / 4, Vector3.down, out groundHit, castDist, groundLayer) && rb.linearVelocity.y <= 0)
         {
-            Debug.Log(groundHit.distance);
+            //Debug.Log(groundHit.distance);
             
             // If the player is spamming space, jump is going to be queued for n+1 frame so
             // The player needs to jump again in order to prevent the input from being nullified
