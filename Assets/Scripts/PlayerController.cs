@@ -90,7 +90,8 @@ public class PlayerController : MonoBehaviour
             jumpQueued = true;
         }
     }
-
+    
+    // This is that state that handles movement on the ground... shocking.
     void GroundedMovement()
     {
         Vector2 moveInput = moveAction.ReadValue<Vector2>();
