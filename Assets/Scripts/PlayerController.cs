@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using System.Collections;
+using Unity.VectorGraphics;
 
 public class PlayerController : MonoBehaviour
 {
@@ -30,19 +31,61 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private LayerMask groundLayer;
     
     [Header("Movement Settings")]
+    // Speed the player moves at, in units/sec
     [SerializeField] private float moveSpeed = 8f;
 
+    // The percentage increase in speed the player gets when sprinting
     [SerializeField] private float sprintModifier = 1.75f;
-
+    
+    // The percentage decrease in speed the player gets when crouching
     [SerializeField] private float crouchModifier = 0.75f;
 
+    // How fast the player crouches
     [SerializeField] private float crouchShrinkSpeed = 0.2f;
-
+    
+    // How fast the player accelerates, in units/sec^2
     [SerializeField] private float accelerationSpeed = 60f;
     
+    // The force the player applies when jumping, in units/sec^2
     [SerializeField] private float jumpForce = 10f;
-    private bool jumpQueued = false;
     
+    // Defines if a player has queued a jump or crouch this frame
+    private bool jumpQueued = false;
+    private bool crouchQueued = false;
+    
+    // Set when a crouch press cancels a slide, so that still holding the button
+    // afterwards doesn't drop the player straight back into a crouch
+    private bool crouchHoldBlocked = false;
+
+    [Header("Slide Settings")]
+    // Speed the slide starts at (a faster run carries its own speed in instead)
+    [SerializeField] private float slideBoost = 15f;
+
+    // How hard the slide decays, in units/sec^2
+    [SerializeField] private float slideFriction = 9f;
+
+    // Hard cap on slide length, in seconds
+    [SerializeField] private float maxSlideTime = 1.2f;
+
+    // Below this speed the slide isn't worth keeping, so stand back up
+    [SerializeField] private float slideExitSpeed = 5f;
+
+    // How sharply the slide can be steered, in degrees/sec
+    [SerializeField] private float slideSteerDegrees = 90f;
+
+    // Crouching into a slide should snap down much faster than a normal crouch
+    [SerializeField] private float slideShrinkSpeed = 6f;
+
+    // Stops the player from chaining slides back to back forever
+    [SerializeField] private float slideCooldown = 0.5f;
+    
+    // The percentage of the players max speed they must be going in order to slide
+    [SerializeField] private float slideThreshold = 0.5f;
+
+    private float slideTimer;
+    private float slideCooldownTimer;
+    private Vector3 slideDirection;
+
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
     {
@@ -73,6 +116,10 @@ public class PlayerController : MonoBehaviour
     // FixedUpdate handles all of the player physics
     void FixedUpdate()
     {
+        // Ticks down whether the player is sliding or not, so it also covers
+        // the gap between one slide ending and the next being allowed
+        slideCooldownTimer -= Time.fixedDeltaTime;
+
         switch (state)
         {
             case MovementState.Grounded: GroundedMovement(); break;
@@ -88,6 +135,12 @@ public class PlayerController : MonoBehaviour
         if (jumpAction.WasPressedThisFrame())
         {
             jumpQueued = true;
+        }
+
+        // If the player crouches, crouch action gets queued
+        if (crouchAction.WasPressedThisFrame())
+        {
+            crouchQueued = true;
         }
     }
     
@@ -108,34 +161,49 @@ public class PlayerController : MonoBehaviour
         
         // This is genuinely shit code but it works so idc
         bool isSprinting = sprintAction.IsPressed();
-        bool isCrouching = crouchAction.IsPressed();
+
+        // A crouch that was left over from cancelling a slide only counts again
+        // once the button has actually been let go of
+        if (crouchHoldBlocked && !crouchAction.IsPressed())
+        {
+            crouchHoldBlocked = false;
+        }
+        bool isCrouching = crouchAction.IsPressed() && !crouchHoldBlocked;
+
         // By default, the player is walking so the movespeed is default
         float currentSpeed = moveSpeed;
-        // Set the targeted height to change to depending on if player crouched or not
-        float crouchTarget = isCrouching ? crouchHeight : height;
-        float cameraTarget = isCrouching ? cameraCrouchHeight : cameraHeight;
-        // Every frame, increase the amount of movement towards the targeted height calculated before
-        float heightStep = Mathf.MoveTowards(playerCollider.height, crouchTarget, crouchShrinkSpeed * Time.fixedDeltaTime);
-        float cameraHeightStep = Mathf.MoveTowards(camTransform.localPosition.y, cameraTarget,
-            crouchShrinkSpeed * Time.fixedDeltaTime);
-        // Move the camera and shrink collider for crouching
-        camTransform.localPosition = new Vector3(camTransform.localPosition.x, cameraHeightStep, camTransform.localPosition.z);
-        SetColliderHeight(heightStep);
-        
-        // After checking that, if the player is sprinting + crouching, slide
-        if (isSprinting && isCrouching)
+
+        // Apply the change in height (if any) the player receives this frame from crouching
+        ApplyCrouchHeight(isCrouching, crouchShrinkSpeed);
+
+        // A fresh crouch press while sprinting starts a slide. Only ever a press,
+        // never a hold, so that pressing crouch again can cancel it
+        bool slidePressed = crouchQueued;
+        crouchQueued = false;
+
+        // Player has to be moving fast enough to slide
+        Vector3 flatVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
+        bool fastEnoughToSlide = flatVelocity.magnitude > moveSpeed * slideThreshold;
+
+        // The jump above may have already thrown the player into the air this step,
+        // in which case they shouldn't start sliding through the air
+        if (state == MovementState.Grounded && slidePressed && isSprinting
+            && fastEnoughToSlide && slideCooldownTimer <= 0f)
         {
-            state = MovementState.Sliding;
+            StartSlide();
+            return;
+        }
+
+        // Crouching? Decrease movespeed. Checked first because holding both buttons
+        // without a fresh press means crouch walking, not sprinting
+        if (isCrouching)
+        {
+            currentSpeed = moveSpeed * crouchModifier;
         }
         // Just sprinting? Increase movespeed
         else if (isSprinting)
         {
             currentSpeed = moveSpeed * sprintModifier;
-        }
-        // Just crouching? Decrease movespeed
-        else if (isCrouching)
-        {
-            currentSpeed = moveSpeed * crouchModifier;
         }
         
         
@@ -169,18 +237,14 @@ public class PlayerController : MonoBehaviour
 
     void AirborneMovement()
     {
-        // If in the air, shoot a ray towards the ground
-        float castDist = 0.35f;
-        Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
-        RaycastHit groundHit;
-        
-        // If the sphere hits something and the distance from the origin of the ray
-        // to that object is less than 0.2m and jump is queued
-        // player is grounded and jumpQueued can be set back to false
-        if (Physics.SphereCast(origin, height / 4, Vector3.down, out groundHit, castDist, groundLayer) && rb.linearVelocity.y <= 0)
+        // A crouch press made mid air shouldn't be sitting in the queue waiting to
+        // turn into a slide on landing
+        crouchQueued = false;
+
+        // If the sphere hits the ground below the player and they aren't still
+        // travelling upwards, they've landed and jumpQueued can be set back to false
+        if (IsGrounded() && rb.linearVelocity.y <= 0)
         {
-            //Debug.Log(groundHit.distance);
-            
             // If the player is spamming space, jump is going to be queued for n+1 frame so
             // The player needs to jump again in order to prevent the input from being nullified
             if (jumpQueued)
@@ -200,7 +264,114 @@ public class PlayerController : MonoBehaviour
 
     void SlidingMovement()
     {
-        
+        slideTimer -= Time.fixedDeltaTime;
+
+        // Slides squash down much faster than a normal crouch, otherwise the slide
+        // would be over before the player ever looked like they were sliding
+        ApplyCrouchHeight(true, slideShrinkSpeed);
+
+        Vector3 currentVelocity = rb.linearVelocity;
+        Vector3 flatVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
+        float speed = flatVelocity.magnitude;
+
+        // Pressing crouch a second time bails out of the slide. Jumping bails out too,
+        // and jumpQueued is deliberately left alone so that GroundedMovement performs
+        // the jump on the next step
+        bool cancelled = crouchQueued || jumpQueued;
+        if (crouchQueued)
+        {
+            crouchQueued = false;
+            // The button is still physically down right now, so don't let the player
+            // land back in a crouch the instant the slide ends
+            crouchHoldBlocked = true;
+        }
+
+        // Out of time, out of speed, or the player asked to stop
+        if (cancelled || slideTimer <= 0f || speed < slideExitSpeed)
+        {
+            EndSlide();
+            return;
+        }
+
+        // Slid off of a ledge partway through
+        if (!IsGrounded())
+        {
+            EndSlide();
+            state = MovementState.Airborne;
+            return;
+        }
+
+        // The slide direction is locked in at the start, but the player is allowed to
+        // curve it a little instead of being stuck on rails
+        Vector2 moveInput = moveAction.ReadValue<Vector2>();
+        Vector3 steerDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
+        steerDirection.y = 0;
+        if (steerDirection.sqrMagnitude > 0.01f)
+        {
+            slideDirection = Vector3.RotateTowards(slideDirection, steerDirection.normalized,
+                slideSteerDegrees * Mathf.Deg2Rad * Time.fixedDeltaTime, 0f).normalized;
+        }
+
+        // Bleed off speed over the slide so it always runs out on its own
+        float newSpeed = Mathf.MoveTowards(speed, 0f, slideFriction * Time.fixedDeltaTime);
+
+        // Vertical velocity is left untouched, same as the grounded movement does
+        rb.linearVelocity = new Vector3(slideDirection.x * newSpeed, currentVelocity.y,
+            slideDirection.z * newSpeed);
+    }
+
+    // Locks in the direction and starting speed of a slide
+    private void StartSlide()
+    {
+        Vector3 currentVelocity = rb.linearVelocity;
+        Vector3 flatVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
+
+        // Slide along whatever direction the player was already travelling in,
+        // falling back on where they're facing if that somehow comes out as zero
+        Vector3 facing = new Vector3(transform.forward.x, 0, transform.forward.z).normalized;
+        slideDirection = flatVelocity.sqrMagnitude > 0.01f ? flatVelocity.normalized : facing;
+
+        // A slide should never be slower than the sprint that led into it
+        float entrySpeed = Mathf.Max(flatVelocity.magnitude, slideBoost);
+        rb.linearVelocity = new Vector3(slideDirection.x * entrySpeed, currentVelocity.y,
+            slideDirection.z * entrySpeed);
+
+        slideTimer = maxSlideTime;
+        state = MovementState.Sliding;
+    }
+
+    // Hands control back to the grounded state. The collider and camera are left where
+    // they are, since GroundedMovement raises them back up on its own
+    private void EndSlide()
+    {
+        slideTimer = 0f;
+        slideCooldownTimer = slideCooldown;
+        state = MovementState.Grounded;
+    }
+
+    // Moves the collider and camera towards either standing or crouching height
+    private void ApplyCrouchHeight(bool crouched, float shrinkSpeed)
+    {
+        float heightTarget = crouched ? crouchHeight : height;
+        float cameraTarget = crouched ? cameraCrouchHeight : cameraHeight;
+
+        SetColliderHeight(Mathf.MoveTowards(playerCollider.height, heightTarget,
+            shrinkSpeed * Time.fixedDeltaTime));
+
+        Vector3 cameraPosition = camTransform.localPosition;
+        cameraPosition.y = Mathf.MoveTowards(cameraPosition.y, cameraTarget,
+            shrinkSpeed * Time.fixedDeltaTime);
+        camTransform.localPosition = cameraPosition;
+    }
+
+    // Sphere cast just under the player's feet. Crouching keeps the bottom of the
+    // capsule in the same place, so this works at any collider height
+    private bool IsGrounded()
+    {
+        float castDist = 0.35f;
+        Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
+
+        return Physics.SphereCast(origin, height / 4f, Vector3.down, out _, castDist, groundLayer);
     }
 
     private void SetColliderHeight(float newHeight)

@@ -732,6 +732,13 @@ MonoBehaviour:
   crouchShrinkSpeed: 4
   accelerationSpeed: 60
   jumpForce: 10
+  slideBoost: 20
+  slideFriction: 7
+  maxSlideTime: 2
+  slideExitSpeed: 5
+  slideSteerDegrees: 90
+  slideShrinkSpeed: 6
+  slideCooldown: 0.5
 --- !u!54 &1173414467
 Rigidbody:
   m_ObjectHideFlags: 0
