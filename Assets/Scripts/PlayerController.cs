@@ -1,9 +1,7 @@
 using System;
 using System.Collections;
-using Unity.VectorGraphics;
 using UnityEngine;
 using UnityEngine.Assertions;
-using UnityEngine.InputSystem;
 
 public class PlayerController : MonoBehaviour
 {
@@ -36,6 +34,8 @@ public class PlayerController : MonoBehaviour
 
     // The force the player applies when jumping, in units/sec^2
     [SerializeField] private float jumpForce = 10f;
+    
+    [SerializeField] private float gravityModifier = 2f;
 
     [Header("Slide Settings")]
     // Speed the slide starts at (a faster run carries its own speed in instead)
@@ -77,10 +77,8 @@ public class PlayerController : MonoBehaviour
 
     // ---------- Input actions ----------
 
-    private InputAction moveAction;
-    private InputAction jumpAction;
-    private InputAction sprintAction;
-    private InputAction crouchAction;
+    private InputSystem_Actions controls;
+    private InputSystem_Actions.PlayerActions input;
 
     // ---------- Runtime state ----------
 
@@ -100,22 +98,22 @@ public class PlayerController : MonoBehaviour
 
     // ---------- Unity Flow ----------
 
+    void Awake()
+    {
+        controls = new InputSystem_Actions();
+        
+        input = controls.Player;
+    }
+    
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
-    {
-        // Input assignments
-        moveAction = InputSystem.actions.FindAction("Move");
-        jumpAction = InputSystem.actions.FindAction("Jump");
-        sprintAction = InputSystem.actions.FindAction("Sprint");
-        crouchAction = InputSystem.actions.FindAction("Crouch");
-
+    { 
         // Component gathering
         rb = GetComponent<Rigidbody>();
         playerCollider = GetComponent<CapsuleCollider>();
 
         // Physics changes
         rb.freezeRotation = true;
-        Physics.gravity *= 2;
 
         // Useful variables
         height = playerCollider.height;
@@ -132,13 +130,13 @@ public class PlayerController : MonoBehaviour
     void Update()
     {
         // If the player jumps this frame, jump action gets queued
-        if (jumpAction.WasPressedThisFrame())
+        if (input.Jump.WasPressedThisFrame())
         {
             jumpQueued = true;
         }
 
         // If the player crouches, crouch action gets queued
-        if (crouchAction.WasPressedThisFrame())
+        if (input.Crouch.WasPressedThisFrame())
         {
             crouchQueued = true;
         }
@@ -150,7 +148,9 @@ public class PlayerController : MonoBehaviour
         // Ticks down whether the player is sliding or not, so it also covers
         // the gap between one slide ending and the next being allowed
         slideCooldownTimer -= Time.fixedDeltaTime;
-
+        
+        rb.AddForce(Physics.gravity * (gravityModifier - 1f), ForceMode.Acceleration);
+        
         switch (state)
         {
             case MovementState.Grounded: GroundedMovement(); break;
@@ -175,15 +175,15 @@ public class PlayerController : MonoBehaviour
         }
 
         // This is genuinely shit code but it works so idc
-        bool isSprinting = sprintAction.IsPressed();
+        bool isSprinting = input.Sprint.IsPressed();
 
         // A crouch that was left over from cancelling a slide only counts again
         // once the button has actually been let go of
-        if (crouchHoldBlocked && !crouchAction.IsPressed())
+        if (crouchHoldBlocked && !input.Crouch.IsPressed())
         {
             crouchHoldBlocked = false;
         }
-        bool isCrouching = crouchAction.IsPressed() && !crouchHoldBlocked;
+        bool isCrouching = input.Crouch.IsPressed() && !crouchHoldBlocked;
 
         // By default, the player is walking so the movespeed is default
         float currentSpeed = moveSpeed;
@@ -293,7 +293,7 @@ public class PlayerController : MonoBehaviour
 
         // The slide direction is locked in at the start, but the player is allowed to
         // curve it a little instead of being stuck on rails
-        Vector2 moveInput = moveAction.ReadValue<Vector2>();
+        Vector2 moveInput = input.Move.ReadValue<Vector2>();
         Vector3 steerDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
         steerDirection.y = 0;
         if (steerDirection.sqrMagnitude > 0.01f)
@@ -346,7 +346,7 @@ public class PlayerController : MonoBehaviour
     private void DoHorizontalMovement(float currentSpeed)
     {
         // Read input and get movement direction
-        Vector2 moveInput = moveAction.ReadValue<Vector2>();
+        Vector2 moveInput = input.Move.ReadValue<Vector2>();
         Vector3 moveDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
 
         // Ensure the player isn't going to move in the y direction
