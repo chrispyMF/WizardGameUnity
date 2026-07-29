@@ -1,8 +1,9 @@
 using System;
-using UnityEngine;
-using UnityEngine.InputSystem;
 using System.Collections;
 using Unity.VectorGraphics;
+using UnityEngine;
+using UnityEngine.Assertions;
+using UnityEngine.InputSystem;
 
 public class PlayerController : MonoBehaviour
 {
@@ -13,49 +14,28 @@ public class PlayerController : MonoBehaviour
         Sliding
     };
 
-    private MovementState state;
-    
-    private InputAction moveAction;
-    private InputAction jumpAction;
-    private InputAction sprintAction;
-    private InputAction crouchAction;
-
-    private CapsuleCollider playerCollider;
-    private Rigidbody rb;
-    private Transform camTransform;
-    private float height;
-    private float crouchHeight;
-    private float cameraHeight;
-    private float cameraCrouchHeight;
+    // ---------- Inspector settings ----------
 
     [SerializeField] private LayerMask groundLayer;
-    
+
     [Header("Movement Settings")]
     // Speed the player moves at, in units/sec
     [SerializeField] private float moveSpeed = 8f;
 
     // The percentage increase in speed the player gets when sprinting
     [SerializeField] private float sprintModifier = 1.75f;
-    
+
     // The percentage decrease in speed the player gets when crouching
     [SerializeField] private float crouchModifier = 0.75f;
 
     // How fast the player crouches
     [SerializeField] private float crouchShrinkSpeed = 0.2f;
-    
+
     // How fast the player accelerates, in units/sec^2
     [SerializeField] private float accelerationSpeed = 60f;
-    
+
     // The force the player applies when jumping, in units/sec^2
     [SerializeField] private float jumpForce = 10f;
-    
-    // Defines if a player has queued a jump or crouch this frame
-    private bool jumpQueued = false;
-    private bool crouchQueued = false;
-    
-    // Set when a crouch press cancels a slide, so that still holding the button
-    // afterwards doesn't drop the player straight back into a crouch
-    private bool crouchHoldBlocked = false;
 
     [Header("Slide Settings")]
     // Speed the slide starts at (a faster run carries its own speed in instead)
@@ -78,13 +58,47 @@ public class PlayerController : MonoBehaviour
 
     // Stops the player from chaining slides back to back forever
     [SerializeField] private float slideCooldown = 0.5f;
-    
+
     // The percentage of the players max speed they must be going in order to slide
     [SerializeField] private float slideThreshold = 0.5f;
+
+    // ---------- Cached components ----------
+
+    private CapsuleCollider playerCollider;
+    private Rigidbody rb;
+    private Transform camTransform;
+
+    // ---------- Cached heights, measured once in Start ----------
+
+    private float height;
+    private float crouchHeight;
+    private float cameraHeight;
+    private float cameraCrouchHeight;
+
+    // ---------- Input actions ----------
+
+    private InputAction moveAction;
+    private InputAction jumpAction;
+    private InputAction sprintAction;
+    private InputAction crouchAction;
+
+    // ---------- Runtime state ----------
+
+    private MovementState state;
+
+    // Defines if a player has queued a jump or crouch this frame
+    private bool jumpQueued = false;
+    private bool crouchQueued = false;
+
+    // Set when a crouch press cancels a slide, so that still holding the button
+    // afterwards doesn't drop the player straight back into a crouch
+    private bool crouchHoldBlocked = false;
 
     private float slideTimer;
     private float slideCooldownTimer;
     private Vector3 slideDirection;
+
+    // ---------- Unity Flow ----------
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -94,23 +108,40 @@ public class PlayerController : MonoBehaviour
         jumpAction = InputSystem.actions.FindAction("Jump");
         sprintAction = InputSystem.actions.FindAction("Sprint");
         crouchAction = InputSystem.actions.FindAction("Crouch");
-        
+
         // Component gathering
         rb = GetComponent<Rigidbody>();
         playerCollider = GetComponent<CapsuleCollider>();
-        
+
         // Physics changes
         rb.freezeRotation = true;
         Physics.gravity *= 2;
-        
+
         // Useful variables
         height = playerCollider.height;
         crouchHeight = height / 2f;
+        Assert.IsNotNull(Camera.main);
         cameraHeight = Camera.main.transform.localPosition.y;
         cameraCrouchHeight = cameraHeight / 2f;
         camTransform = Camera.main.transform;
-        
+
         state = MovementState.Grounded;
+    }
+
+    // Update handles some of the physics and such
+    void Update()
+    {
+        // If the player jumps this frame, jump action gets queued
+        if (jumpAction.WasPressedThisFrame())
+        {
+            jumpQueued = true;
+        }
+
+        // If the player crouches, crouch action gets queued
+        if (crouchAction.WasPressedThisFrame())
+        {
+            crouchQueued = true;
+        }
     }
 
     // FixedUpdate handles all of the player physics
@@ -127,28 +158,12 @@ public class PlayerController : MonoBehaviour
             case MovementState.Sliding: SlidingMovement(); break;
         }
     }
-    
-    // Update handles some of the physics and such
-    void Update()
-    {
-        // If the player jumps this frame, jump action gets queued
-        if (jumpAction.WasPressedThisFrame())
-        {
-            jumpQueued = true;
-        }
 
-        // If the player crouches, crouch action gets queued
-        if (crouchAction.WasPressedThisFrame())
-        {
-            crouchQueued = true;
-        }
-    }
-    
+    // ---------- Movement states ----------
+
     // This is that state that handles movement on the ground... shocking.
     void GroundedMovement()
     {
-        Vector2 moveInput = moveAction.ReadValue<Vector2>();
-        
         // If the player has a jump queued from update()
         // Perform the jump and set the current state to airborne
         if (jumpQueued)
@@ -158,7 +173,7 @@ public class PlayerController : MonoBehaviour
             jumpQueued = false;
             state = MovementState.Airborne;
         }
-        
+
         // This is genuinely shit code but it works so idc
         bool isSprinting = sprintAction.IsPressed();
 
@@ -205,39 +220,14 @@ public class PlayerController : MonoBehaviour
         {
             currentSpeed = moveSpeed * sprintModifier;
         }
-        
-        
-        // Each movement from the input is in global x and z direction
-        // Multiplying each part by local transform vectors will generate a vector that points in the
-        // Local direction of where the player wants to go
-        // actually... its just black magic. arrows or something idk
-        Vector3 moveDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
-        
-        // Ensure the player isn't going to move in the y direction
-        moveDirection.y = 0;
-        
-        // Strip the magnitude from the vector and just use it for direction
-        moveDirection.Normalize();
-        
-        // The end position that the player will be at after moving
-        Vector3 targetVelocity = moveDirection * currentSpeed;
-        
-        // Moving with wasd doesn't touch vertical axis, so when using the current velocity
-        // we have to make sure that its only the horizontal and not both horizontal + vertical
-        Vector3 currentVelocity = rb.linearVelocity;
-        Vector3 currentHorizontalVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
-        
-        // Smoothly move towards the goal ending distance this frame
-        Vector3 newHorizontalVelocity = Vector3.MoveTowards(currentHorizontalVelocity, targetVelocity, 
-            accelerationSpeed * Time.fixedDeltaTime);
-        
-        // Set the velocity of the rigidBody to the new velocity horizontally and maintain vertical
-        rb.linearVelocity = new Vector3(newHorizontalVelocity.x, currentVelocity.y, newHorizontalVelocity.z);
+
+        // Progress player's movement based on speed
+        DoHorizontalMovement(currentSpeed);
     }
 
     void AirborneMovement()
     {
-        // A crouch press made mid air shouldn't be sitting in the queue waiting to
+        // A crouch press made mid-air shouldn't be sitting in the queue waiting to
         // turn into a slide on landing
         crouchQueued = false;
 
@@ -320,6 +310,8 @@ public class PlayerController : MonoBehaviour
             slideDirection.z * newSpeed);
     }
 
+    // ---------- Slide transitions ----------
+
     // Locks in the direction and starting speed of a slide
     private void StartSlide()
     {
@@ -349,6 +341,36 @@ public class PlayerController : MonoBehaviour
         state = MovementState.Grounded;
     }
 
+    // ---------- Shared helpers ----------
+
+    private void DoHorizontalMovement(float currentSpeed)
+    {
+        // Read input and get movement direction
+        Vector2 moveInput = moveAction.ReadValue<Vector2>();
+        Vector3 moveDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
+
+        // Ensure the player isn't going to move in the y direction
+        moveDirection.y = 0;
+
+        // Strip the magnitude from the vector and just use it for direction
+        moveDirection.Normalize();
+
+        // The end position that the player will be at after moving
+        Vector3 targetVelocity = moveDirection * currentSpeed;
+
+        // Moving with wasd doesn't touch vertical axis, so when using the current velocity
+        // we have to make sure that its only the horizontal and not both horizontal + vertical
+        Vector3 currentVelocity = rb.linearVelocity;
+        Vector3 currentHorizontalVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
+
+        // Smoothly move towards the goal ending distance this frame
+        Vector3 newHorizontalVelocity = Vector3.MoveTowards(currentHorizontalVelocity, targetVelocity,
+            accelerationSpeed * Time.fixedDeltaTime);
+
+        // Set the velocity of the rigidBody to the new velocity horizontally and maintain vertical
+        rb.linearVelocity = new Vector3(newHorizontalVelocity.x, currentVelocity.y, newHorizontalVelocity.z);
+    }
+
     // Moves the collider and camera towards either standing or crouching height
     private void ApplyCrouchHeight(bool crouched, float shrinkSpeed)
     {
@@ -364,6 +386,12 @@ public class PlayerController : MonoBehaviour
         camTransform.localPosition = cameraPosition;
     }
 
+    private void SetColliderHeight(float newHeight)
+    {
+        playerCollider.height = newHeight;
+        playerCollider.center = new Vector3(0, (newHeight - height) / 2, 0);
+    }
+
     // Sphere cast just under the player's feet. Crouching keeps the bottom of the
     // capsule in the same place, so this works at any collider height
     private bool IsGrounded()
@@ -372,11 +400,5 @@ public class PlayerController : MonoBehaviour
         Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
 
         return Physics.SphereCast(origin, height / 4f, Vector3.down, out _, castDist, groundLayer);
-    }
-
-    private void SetColliderHeight(float newHeight)
-    {
-        playerCollider.height = newHeight;
-        playerCollider.center = new Vector3(0, (newHeight - height) / 2, 0);
     }
 }
