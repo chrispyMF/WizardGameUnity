@@ -12,8 +12,11 @@ public class MouseLook : MonoBehaviour
     [SerializeField] private float headClamp = 89f;
     
     // Amount of rotation being applied on the horizontal and vertical axis
+    [SerializeField] private PlayerController playerController;
     private float yRotation;
     private float xRotation;
+    private bool wasWallRunning;
+    private float wallRunYawCenter;
     
     // Mouse input action
     private InputAction lookAction;
@@ -39,15 +42,30 @@ public class MouseLook : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
-        // Read in the look vector
         Vector2 lookInput = lookAction.ReadValue<Vector2>();
-        
-        // Horizontal rotation each frame
-        player.transform.Rotate(Vector3.up * (mouseSensitivity * lookInput.x));
-        
-        // Vertical pitch 
+
+        yRotation += lookInput.x * mouseSensitivity;
+
         xRotation -= lookInput.y * mouseSensitivity;
         xRotation = Mathf.Clamp(xRotation, -headClamp, headClamp);
+
+        bool wallRunning = playerController.IsWallRunning;
+
+        // Snapshot the facing direction the instant the wall run begins
+        if (wallRunning && !wasWallRunning)
+        {
+            wallRunYawCenter = yRotation;
+        }
+
+        // While on the wall, you can only look 90 degrees to either side of that
+        if (wallRunning)
+        {
+            yRotation = Mathf.Clamp(yRotation, wallRunYawCenter - 90f, wallRunYawCenter + 90f);
+        }
+
+        wasWallRunning = wallRunning;
+
+        player.transform.localRotation = Quaternion.Euler(0f, yRotation, 0f);
         cameraHolder.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
     }
 }

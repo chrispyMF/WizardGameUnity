@@ -9,12 +9,19 @@ public class PlayerController : MonoBehaviour
     {
         Grounded,
         Airborne,
-        Sliding
+        Sliding,
+        WallRunning
     };
 
     // ---------- Inspector settings ----------
 
     [SerializeField] private LayerMask groundLayer;
+
+    [SerializeField] private LayerMask wallLayer;
+
+    [SerializeField] private Transform cameraTilt;
+    
+    [SerializeField] private Transform cameraTransform;
 
     [Header("Movement Settings")]
     // Speed the player moves at, in units/sec
@@ -61,12 +68,38 @@ public class PlayerController : MonoBehaviour
 
     // The percentage of the players max speed they must be going in order to slide
     [SerializeField] private float slideThreshold = 0.5f;
+    
+    [Header("Wallrunning Settings")]
+    
+    // Speed the player wallruns at
+    [SerializeField] private float wallRunSpeed = 12f;
+    
+    // The rate at which wallrunning speed decays
+    [SerializeField] private float wallRunFriction = 9f;
+    
+    // The most amount of seconds the player can wallrun for
+    [SerializeField] private float maxWallRunTime = 4f;
+    
+    // The speed at which will cancel the wallrun if the player is slower than it
+    [SerializeField] private float wallRunExitSpeed = 5f;
+    
+    // Percentage of the players max speed that needs to be reached to wallrun
+    [SerializeField] private float wallRunThreshold = 0.5f;
+    
+    // The distance the wall needs to be from the player in order to start wallrunning
+    [SerializeField] private float wallCastDist = 1.2f;
+    
+    // Amt of seconds it takes to full tilt cam while wall running
+    [SerializeField] private float tiltSpeed = 0.75f;
+    
+    // Angle of the tilt
+    [SerializeField] private float tiltAngle = 15;
+    
 
     // ---------- Cached components ----------
 
     private CapsuleCollider playerCollider;
     private Rigidbody rb;
-    private Transform camTransform;
 
     // ---------- Cached heights, measured once in Start ----------
 
@@ -96,6 +129,12 @@ public class PlayerController : MonoBehaviour
     private float slideCooldownTimer;
     private Vector3 slideDirection;
 
+    private float wallRunTimer;
+    private Vector3 wallNormal;
+    private float targetRotation;
+    private float wallRunSpeedCurrent;
+    public bool IsWallRunning => state == MovementState.WallRunning;
+
     // ---------- Unity Flow ----------
 
     void Awake()
@@ -121,7 +160,6 @@ public class PlayerController : MonoBehaviour
         Assert.IsNotNull(Camera.main);
         cameraHeight = Camera.main.transform.localPosition.y;
         cameraCrouchHeight = cameraHeight / 2f;
-        camTransform = Camera.main.transform;
 
         state = MovementState.Grounded;
     }
@@ -153,10 +191,31 @@ public class PlayerController : MonoBehaviour
         
         switch (state)
         {
-            case MovementState.Grounded: GroundedMovement(); break;
-            case MovementState.Airborne: AirborneMovement(); break;
-            case MovementState.Sliding: SlidingMovement(); break;
+            case MovementState.Grounded:      GroundedMovement();    break;
+            case MovementState.Airborne:      AirborneMovement();    break;
+            case MovementState.Sliding:       SlidingMovement();     break;
+            case MovementState.WallRunning:   WallRunningMovement(); break;
         }
+    }
+
+    void LateUpdate()
+    {
+        Quaternion target = Quaternion.Euler(0f, 0f, targetRotation);
+
+        // Constant angular speed derived from "seconds to full tilt" -> always reaches target
+        float degreesThisFrame = (tiltAngle * tiltSpeed) * Time.deltaTime;
+
+        cameraTilt.localRotation = Quaternion.RotateTowards(cameraTilt.localRotation, target, degreesThisFrame);
+    }
+
+    void OnEnable()
+    {
+        controls.Enable();
+    }
+
+    void OnDisable()
+    {
+        controls.Disable();
     }
 
     // ---------- Movement states ----------
@@ -230,6 +289,15 @@ public class PlayerController : MonoBehaviour
         // A crouch press made mid-air shouldn't be sitting in the queue waiting to
         // turn into a slide on landing
         crouchQueued = false;
+        
+        Vector3 flatVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
+        bool fastEnoughToWallRun = flatVelocity.magnitude > moveSpeed * wallRunThreshold;
+        
+        if (fastEnoughToWallRun && TryDetectWall(out RaycastHit wallHit))
+        {
+            StartWallRun(wallHit);
+            return;
+        }
 
         // If the sphere hits the ground below the player and they aren't still
         // travelling upwards, they've landed and jumpQueued can be set back to false
@@ -310,7 +378,47 @@ public class PlayerController : MonoBehaviour
             slideDirection.z * newSpeed);
     }
 
-    // ---------- Slide transitions ----------
+    void WallRunningMovement()
+    {
+        wallRunTimer -= Time.fixedDeltaTime;
+        
+        wallRunSpeedCurrent = Mathf.MoveTowards(wallRunSpeedCurrent, 0f, wallRunFriction * Time.fixedDeltaTime);
+
+        if (wallRunTimer <= 0f || jumpQueued || !TryDetectWall(out RaycastHit wallHit) || wallRunSpeedCurrent < wallRunExitSpeed)
+        {
+            targetRotation = 0;
+            state = MovementState.Airborne;
+            return;
+        }
+        
+        wallNormal = wallHit.normal;
+        
+        // Camera Tilt
+        float side = Vector3.Dot(wallNormal, transform.right);
+        targetRotation = -Math.Sign(side) * tiltAngle;
+        
+        // Actual wallrunning force
+        // The vector that travels along the wall is perpendicular to up and the normal vector of the wall
+        Vector3 alongWall = Vector3.Cross(wallNormal, Vector3.up).normalized;
+        
+        // Find the actual direction we need to move in across the wall
+        if (Vector3.Dot(alongWall, transform.forward) < 0)
+        {
+            alongWall = -alongWall;
+        }
+        
+        // Apply wall running speed along the wall vector
+        Vector3 wallRunningVelocity = alongWall * wallRunSpeedCurrent;
+        
+        // Apply a slight amount of force towards the wall to stick the player to it
+        wallRunningVelocity += -wallNormal * 1f;
+        
+        // Zero out y velocity
+        wallRunningVelocity.y = 0f;
+        rb.linearVelocity = wallRunningVelocity;
+    }
+
+    // -- Slide transitions --
 
     // Locks in the direction and starting speed of a slide
     private void StartSlide()
@@ -340,7 +448,44 @@ public class PlayerController : MonoBehaviour
         slideCooldownTimer = slideCooldown;
         state = MovementState.Grounded;
     }
+    
+    // -- Wall Run Transitions
+    private void StartWallRun(RaycastHit wallHit)
+    {
+        wallRunTimer = maxWallRunTime;
+        wallNormal = wallHit.normal;
+        Vector3 horizontalVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
+        wallRunSpeedCurrent = Math.Max(horizontalVelocity.magnitude, wallRunSpeed);
+        state = MovementState.WallRunning;
+    }
+    // -- Wall Run helpers --
+    // Casts left and right relative to where the player faces. Returns true if a
+    // wall-like surface is within range, handing back the hit so the caller can use
+    // the normal to steer along the wall.
+    private bool TryDetectWall(out RaycastHit wallHit)
+    {
+        // Right side first, then left. Only the first wall found matters.
+        if (Physics.Raycast(transform.position, transform.right, out wallHit, wallCastDist, wallLayer)
+            && IsWallLike(wallHit.normal))
+        {
+            return true;
+        }
 
+        if (Physics.Raycast(transform.position, -transform.right, out wallHit, wallCastDist, wallLayer)
+            && IsWallLike(wallHit.normal))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    // A wall's normal is roughly horizontal. A near-vertical normal is a floor or
+    // ceiling, not something you can run along.
+    private bool IsWallLike(Vector3 normal)
+    {
+        return Mathf.Abs(Vector3.Dot(normal, Vector3.up)) < 0.1f;
+    }
     // ---------- Shared helpers ----------
 
     private void DoHorizontalMovement(float currentSpeed)
@@ -380,10 +525,10 @@ public class PlayerController : MonoBehaviour
         SetColliderHeight(Mathf.MoveTowards(playerCollider.height, heightTarget,
             shrinkSpeed * Time.fixedDeltaTime));
 
-        Vector3 cameraPosition = camTransform.localPosition;
+        Vector3 cameraPosition = cameraTransform.localPosition;
         cameraPosition.y = Mathf.MoveTowards(cameraPosition.y, cameraTarget,
             shrinkSpeed * Time.fixedDeltaTime);
-        camTransform.localPosition = cameraPosition;
+        cameraTransform.localPosition = cameraPosition;
     }
 
     private void SetColliderHeight(float newHeight)
