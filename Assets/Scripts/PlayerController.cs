@@ -92,10 +92,18 @@ public class PlayerController : MonoBehaviour
     // Amt of seconds it takes to full tilt cam while wall running
     [SerializeField] private float tiltSpeed = 0.75f;
     
+    // Push force away from wall after jump
+    [SerializeField] private float wallJumpSideForce = 12f;
+    
+    // Push up the wall after jump
+    [SerializeField] private float wallJumpUpForce = 8f;
+    
+    // Amt of seconds in between wall runs
+    [SerializeField] private float wallRunCooldown = 0.25f;
+    
     // Angle of the tilt
     [SerializeField] private float tiltAngle = 15;
     
-
     // ---------- Cached components ----------
 
     private CapsuleCollider playerCollider;
@@ -122,7 +130,7 @@ public class PlayerController : MonoBehaviour
     private bool crouchQueued = false;
 
     // Set when a crouch press cancels a slide, so that still holding the button
-    // afterwards doesn't drop the player straight back into a crouch
+    // afterward doesn't drop the player straight back into a crouch
     private bool crouchHoldBlocked = false;
 
     private float slideTimer;
@@ -133,6 +141,7 @@ public class PlayerController : MonoBehaviour
     private Vector3 wallNormal;
     private float targetRotation;
     private float wallRunSpeedCurrent;
+    private float wallRunCdTimer;
     public bool IsWallRunning => state == MovementState.WallRunning;
 
     // ---------- Unity Flow ----------
@@ -186,6 +195,7 @@ public class PlayerController : MonoBehaviour
         // Ticks down whether the player is sliding or not, so it also covers
         // the gap between one slide ending and the next being allowed
         slideCooldownTimer -= Time.fixedDeltaTime;
+        wallRunCdTimer -= Time.fixedDeltaTime;
         
         rb.AddForce(Physics.gravity * (gravityModifier - 1f), ForceMode.Acceleration);
         
@@ -230,6 +240,7 @@ public class PlayerController : MonoBehaviour
             Vector3 tempV = rb.linearVelocity;
             rb.linearVelocity = new Vector3(tempV.x, jumpForce, tempV.z);
             jumpQueued = false;
+            input.Jump.Disable();
             state = MovementState.Airborne;
         }
 
@@ -293,7 +304,7 @@ public class PlayerController : MonoBehaviour
         Vector3 flatVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
         bool fastEnoughToWallRun = flatVelocity.magnitude > moveSpeed * wallRunThreshold;
         
-        if (fastEnoughToWallRun && TryDetectWall(out RaycastHit wallHit))
+        if (fastEnoughToWallRun && wallRunCdTimer <= 0 && TryDetectWall(out RaycastHit wallHit))
         {
             StartWallRun(wallHit);
             return;
@@ -315,6 +326,7 @@ public class PlayerController : MonoBehaviour
             }
             else
             {
+                input.Jump.Enable();
                 state = MovementState.Grounded;
             }
         }
@@ -380,13 +392,29 @@ public class PlayerController : MonoBehaviour
 
     void WallRunningMovement()
     {
+        input.Jump.Enable();
         wallRunTimer -= Time.fixedDeltaTime;
         
         wallRunSpeedCurrent = Mathf.MoveTowards(wallRunSpeedCurrent, 0f, wallRunFriction * Time.fixedDeltaTime);
+        
+        if (jumpQueued)
+        {
+            rb.linearVelocity = wallNormal * wallJumpSideForce
+                                + Vector3.up * wallJumpUpForce
+                                + AlongWall(wallNormal) * (wallRunSpeedCurrent * 0.5f);
+
+            jumpQueued = false;
+            wallRunCdTimer = wallRunCooldown;  // see below
+            targetRotation = 0f;
+            input.Jump.Disable();
+            state = MovementState.Airborne;
+            return;
+        }
 
         if (wallRunTimer <= 0f || jumpQueued || !TryDetectWall(out RaycastHit wallHit) || wallRunSpeedCurrent < wallRunExitSpeed)
         {
             targetRotation = 0;
+            input.Jump.Disable();
             state = MovementState.Airborne;
             return;
         }
@@ -397,18 +425,10 @@ public class PlayerController : MonoBehaviour
         float side = Vector3.Dot(wallNormal, transform.right);
         targetRotation = -Math.Sign(side) * tiltAngle;
         
-        // Actual wallrunning force
-        // The vector that travels along the wall is perpendicular to up and the normal vector of the wall
-        Vector3 alongWall = Vector3.Cross(wallNormal, Vector3.up).normalized;
         
-        // Find the actual direction we need to move in across the wall
-        if (Vector3.Dot(alongWall, transform.forward) < 0)
-        {
-            alongWall = -alongWall;
-        }
         
         // Apply wall running speed along the wall vector
-        Vector3 wallRunningVelocity = alongWall * wallRunSpeedCurrent;
+        Vector3 wallRunningVelocity = AlongWall(wallNormal) * wallRunSpeedCurrent;
         
         // Apply a slight amount of force towards the wall to stick the player to it
         wallRunningVelocity += -wallNormal * 1f;
@@ -459,6 +479,19 @@ public class PlayerController : MonoBehaviour
         state = MovementState.WallRunning;
     }
     // -- Wall Run helpers --
+    private Vector3 AlongWall(Vector3 normal)
+    {
+        // The vector that travels along the wall is perpendicular to up and the normal vector of the wall
+        Vector3 alongWall = Vector3.Cross(normal, Vector3.up).normalized;
+        
+        // Find the actual direction we need to move in across the wall
+        if (Vector3.Dot(alongWall, transform.forward) < 0)
+        {
+            alongWall = -alongWall;
+        }
+
+        return alongWall;
+    }
     // Casts left and right relative to where the player faces. Returns true if a
     // wall-like surface is within range, handing back the hit so the caller can use
     // the normal to steer along the wall.

@@ -40,7 +40,7 @@ public class MouseLook : MonoBehaviour
     }
 
     // Update is called once per frame
-    void Update()
+    void LateUpdate()
     {
         Vector2 lookInput = lookAction.ReadValue<Vector2>();
 
