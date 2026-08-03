@@ -1015,6 +1015,7 @@ MonoBehaviour:
   wallJumpSideForce: 6
   wallJumpUpForce: 10
   wallRunCooldown: 0.25
+  minWallRunHeight: 2.5
   tiltAngle: 15
 --- !u!54 &1173414467
 Rigidbody:

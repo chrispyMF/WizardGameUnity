@@ -101,6 +101,9 @@ public class PlayerController : MonoBehaviour
     // Amt of seconds in between wall runs
     [SerializeField] private float wallRunCooldown = 0.25f;
     
+    // Minimum height required to wall run
+    [SerializeField] private float minWallRunHeight = 1.5f;
+    
     // Angle of the tilt
     [SerializeField] private float tiltAngle = 15;
     
@@ -304,7 +307,7 @@ public class PlayerController : MonoBehaviour
         Vector3 flatVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
         bool fastEnoughToWallRun = flatVelocity.magnitude > moveSpeed * wallRunThreshold;
         
-        if (fastEnoughToWallRun && wallRunCdTimer <= 0 && TryDetectWall(out RaycastHit wallHit))
+        if (fastEnoughToWallRun && wallRunCdTimer <= 0 && HighEnoughToWallRun() && TryDetectWall(out RaycastHit wallHit))
         {
             StartWallRun(wallHit);
             return;
@@ -491,6 +494,12 @@ public class PlayerController : MonoBehaviour
         }
 
         return alongWall;
+    }
+    
+    private bool HighEnoughToWallRun()
+    {
+        // No ground within minWallRunHeight below us = we're high enough
+        return !Physics.Raycast(transform.position, Vector3.down, minWallRunHeight, groundLayer);
     }
     // Casts left and right relative to where the player faces. Returns true if a
     // wall-like surface is within range, handing back the hit so the caller can use
