@@ -41,9 +41,24 @@ public class PlayerController : MonoBehaviour
 
     // Upward velocity set on jump, in units/sec
     [SerializeField] private float jumpForce = 10f;
+    
+    // Window the player has to bhop
+    [SerializeField] private float jumpBufferTime = 0.1f;
 
     // Extra gravity as a multiple of Physics.gravity (1 = normal, 2 = double)
     [SerializeField] private float gravityModifier = 2f;
+    
+    // Amount the camera tilts when moving left/right
+    [SerializeField] private float movementTiltZ = 4f;
+    
+    // Amount the camera tilts when moving forward/backward
+    [SerializeField] private float movementTiltX = 4f;
+
+    // Fastest the player can move in air
+    [SerializeField] private float airMaxSpeed = 10f;
+    
+    // The acceleration of the player in the air
+    [SerializeField] private float airAccelerationSpeed = 20f;
 
     [Header("Slide Settings")]
     // Minimum slide start speed; a faster run carries its own speed in instead
@@ -133,22 +148,23 @@ public class PlayerController : MonoBehaviour
     private MovementState state;
 
     // Inputs are read in Update and consumed in FixedUpdate
-    private bool jumpQueued = false;
-    private bool crouchQueued = false;
+    private bool crouchQueued;
 
     // Set when a crouch press cancels a slide, so still holding the button
     // afterward doesn't drop the player straight back into a crouch
-    private bool crouchHoldBlocked = false;
+    private bool crouchHoldBlocked;
 
     // Slide runtime
     private float slideTimer;
+    private float jumpBufferTimer;
     private float slideCooldownTimer;
     private Vector3 slideDirection;
 
     // Wallrun runtime
     private float wallRunTimer;
     private Vector3 wallNormal;
-    private float targetRotation;      // camera roll target, in degrees
+    private float targetRotationZ;
+    private float targetRotationX;
     private float wallRunSpeedCurrent;
     private float wallRunCdTimer;
     public bool IsWallRunning => state == MovementState.WallRunning;
@@ -185,7 +201,7 @@ public class PlayerController : MonoBehaviour
     {
         if (input.Jump.WasPressedThisFrame())
         {
-            jumpQueued = true;
+            jumpBufferTimer = jumpBufferTime;
         }
 
         if (input.Crouch.WasPressedThisFrame())
@@ -200,6 +216,7 @@ public class PlayerController : MonoBehaviour
         // Tick cooldowns down, including the gap between consecutive slides/wallruns
         slideCooldownTimer -= Time.fixedDeltaTime;
         wallRunCdTimer -= Time.fixedDeltaTime;
+        jumpBufferTimer -= Time.fixedDeltaTime;
 
         // Apply the extra gravity on top of Unity's built-in gravity
         rb.AddForce(Physics.gravity * (gravityModifier - 1f), ForceMode.Acceleration);
@@ -216,11 +233,20 @@ public class PlayerController : MonoBehaviour
     // Eases the camera roll toward its current target every frame
     void LateUpdate()
     {
-        Quaternion target = Quaternion.Euler(0f, 0f, targetRotation);
+        // Strafe lean only when not wallrunning (wallrun owns the tilt in that state)
+        if (state != MovementState.WallRunning)
+        {
+            Vector3 flat = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
+            float lateral = Vector3.Dot(flat, transform.right);
+            float forward = Vector3.Dot(flat, transform.forward);
+            float tLat = Mathf.Clamp(lateral / moveSpeed, -1f, 1f);
+            float tFwd = Mathf.Clamp(forward / moveSpeed, -1f, 1f);
+            targetRotationZ = -tLat * movementTiltZ;
+            targetRotationX =  tFwd * movementTiltX;
+        }
 
-        // Constant angular speed derived from "seconds to full tilt"
+        Quaternion target = Quaternion.Euler(targetRotationX, 0f, targetRotationZ);
         float degreesThisFrame = (tiltAngle * tiltSpeed) * Time.deltaTime;
-
         cameraTilt.localRotation = Quaternion.RotateTowards(cameraTilt.localRotation, target, degreesThisFrame);
     }
 
@@ -240,12 +266,11 @@ public class PlayerController : MonoBehaviour
     void GroundedMovement()
     {
         // Consume a queued jump: set vertical velocity and go airborne
-        if (jumpQueued)
+        if (jumpBufferTimer > 0f)
         {
             Vector3 tempV = rb.linearVelocity;
             rb.linearVelocity = new Vector3(tempV.x, jumpForce, tempV.z);
-            jumpQueued = false;
-            input.Jump.Disable();
+            jumpBufferTimer = 0f;
             state = MovementState.Airborne;
         }
 
@@ -299,6 +324,8 @@ public class PlayerController : MonoBehaviour
     {
         // Discard any crouch press so it can't turn into a slide on landing
         crouchQueued = false;
+
+        AirControl();
         
         Vector3 flatVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
         bool fastEnoughToWallRun = flatVelocity.magnitude > moveSpeed * wallRunThreshold;
@@ -314,16 +341,15 @@ public class PlayerController : MonoBehaviour
         {
             // A jump buffered just before landing fires immediately so the input
             // isn't swallowed; otherwise re-enable jump and hand back to grounded
-            if (jumpQueued)
+            if (jumpBufferTimer > 0f)
             {
                 // Set velocity directly so a fast fall doesn't weaken the jump
                 Vector3 tempV = rb.linearVelocity;
                 rb.linearVelocity = new Vector3(tempV.x, jumpForce, tempV.z);
-                jumpQueued = false;
+                jumpBufferTimer = 0f;
             }
             else
             {
-                input.Jump.Enable();
                 state = MovementState.Grounded;
             }
         }
@@ -343,7 +369,7 @@ public class PlayerController : MonoBehaviour
 
         // Crouch or jump cancels the slide. jumpQueued is left set so
         // GroundedMovement performs the jump on the next step
-        bool cancelled = crouchQueued || jumpQueued;
+        bool cancelled = crouchQueued || jumpBufferTimer > 0;
         if (crouchQueued)
         {
             crouchQueued = false;
@@ -393,25 +419,23 @@ public class PlayerController : MonoBehaviour
         wallRunSpeedCurrent = Mathf.MoveTowards(wallRunSpeedCurrent, 0f, wallRunFriction * Time.fixedDeltaTime);
         
         // Jump off: launch away from the wall, upward, plus some along-wall momentum
-        if (jumpQueued)
+        if (jumpBufferTimer > 0f)
         {
             rb.linearVelocity = wallNormal * wallJumpSideForce
                                 + Vector3.up * wallJumpUpForce
                                 + AlongWall(wallNormal) * (wallRunSpeedCurrent * 0.5f);
 
-            jumpQueued = false;
+            jumpBufferTimer = 0f;
             wallRunCdTimer = wallRunCooldown;
-            targetRotation = 0f;
-            input.Jump.Disable();
+            targetRotationZ = 0f;
             state = MovementState.Airborne;
             return;
         }
 
         // End the wallrun on timeout, lost wall, or too slow
-        if (wallRunTimer <= 0f || jumpQueued || !TryDetectWall(out RaycastHit wallHit) || wallRunSpeedCurrent < wallRunExitSpeed)
+        if (wallRunTimer <= 0f || !TryDetectWall(out RaycastHit wallHit) || wallRunSpeedCurrent < wallRunExitSpeed)
         {
-            targetRotation = 0;
-            input.Jump.Disable();
+            targetRotationZ = 0;
             state = MovementState.Airborne;
             return;
         }
@@ -420,7 +444,7 @@ public class PlayerController : MonoBehaviour
         
         // Roll the camera toward whichever side the wall is on
         float side = Vector3.Dot(wallNormal, transform.right);
-        targetRotation = -Math.Sign(side) * tiltAngle;
+        targetRotationZ = -Math.Sign(side) * tiltAngle;
         
         
         
@@ -586,11 +610,28 @@ public class PlayerController : MonoBehaviour
             return Vector3.Angle(hit.normal, Vector3.up) <= maxSlopeAngle;
         }
         return false;
+    }
 
-        // Old version, kept for reference: same cast without the slope check
-        /*float castDist = 0.35f;
-        Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
+    private void AirControl()
+    {
+        Vector2 moveInput = input.Move.ReadValue<Vector2>();
+        if (moveInput.sqrMagnitude < 0.01f) return;   // no input = don't touch momentum
 
-        return Physics.SphereCast(origin, height / 4f, Vector3.down, out _, castDist, groundLayer);*/
+        Vector3 wishDir = transform.forward * moveInput.y + transform.right * moveInput.x;
+        wishDir.y = 0;
+        wishDir.Normalize();
+
+        Vector3 horizVel = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
+
+        // How fast we're already going in the direction we want to push
+        float projVel = Vector3.Dot(horizVel, wishDir);
+
+        // Only accelerate up to the cap — never fight momentum we already have
+        float addSpeed = airMaxSpeed - projVel;
+        if (addSpeed <= 0f) return;
+
+        float accel = Mathf.Min(airAccelerationSpeed * Time.fixedDeltaTime, addSpeed);
+        horizVel += wishDir * accel;
+        rb.linearVelocity = new Vector3(horizVel.x, rb.linearVelocity.y, horizVel.z);
     }
 }

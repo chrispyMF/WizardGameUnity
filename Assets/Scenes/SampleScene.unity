@@ -996,7 +996,12 @@ MonoBehaviour:
   crouchShrinkSpeed: 4
   accelerationSpeed: 60
   jumpForce: 10
+  jumpBufferTime: 0.1
   gravityModifier: 2
+  movementTiltZ: 1.5
+  movementTiltX: 1.5
+  airMaxSpeed: 10
+  airAccelerationSpeed: 20
   slideBoost: 20
   slideFriction: 7
   maxSlideTime: 2
