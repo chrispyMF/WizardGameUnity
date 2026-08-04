@@ -1,10 +1,10 @@
 using System;
-using System.Collections;
 using UnityEngine;
 using UnityEngine.Assertions;
 
 public class PlayerController : MonoBehaviour
 {
+    // The player is always in exactly one of these movement states
     private enum MovementState
     {
         Grounded,
@@ -24,88 +24,92 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private Transform cameraTransform;
 
     [Header("Movement Settings")]
-    // Speed the player moves at, in units/sec
+    // Base walk speed, in units/sec
     [SerializeField] private float moveSpeed = 8f;
 
-    // The percentage increase in speed the player gets when sprinting
+    // Speed multiplier while sprinting
     [SerializeField] private float sprintModifier = 1.75f;
 
-    // The percentage decrease in speed the player gets when crouching
+    // Speed multiplier while crouching
     [SerializeField] private float crouchModifier = 0.75f;
 
-    // How fast the player crouches
+    // How fast the collider/camera shrink into a crouch, in units/sec
     [SerializeField] private float crouchShrinkSpeed = 0.2f;
 
-    // How fast the player accelerates, in units/sec^2
+    // How fast the player accelerates toward target speed, in units/sec^2
     [SerializeField] private float accelerationSpeed = 60f;
 
-    // The force the player applies when jumping, in units/sec^2
+    // Upward velocity set on jump, in units/sec
     [SerializeField] private float jumpForce = 10f;
-    
+
+    // Extra gravity as a multiple of Physics.gravity (1 = normal, 2 = double)
     [SerializeField] private float gravityModifier = 2f;
 
     [Header("Slide Settings")]
-    // Speed the slide starts at (a faster run carries its own speed in instead)
+    // Minimum slide start speed; a faster run carries its own speed in instead
     [SerializeField] private float slideBoost = 15f;
 
-    // How hard the slide decays, in units/sec^2
+    // How fast the slide bleeds off speed, in units/sec^2
     [SerializeField] private float slideFriction = 9f;
 
     // Hard cap on slide length, in seconds
     [SerializeField] private float maxSlideTime = 1.2f;
 
-    // Below this speed the slide isn't worth keeping, so stand back up
+    // Drop below this speed and the slide ends
     [SerializeField] private float slideExitSpeed = 5f;
 
     // How sharply the slide can be steered, in degrees/sec
     [SerializeField] private float slideSteerDegrees = 90f;
 
-    // Crouching into a slide should snap down much faster than a normal crouch
+    // Crouch shrink speed while sliding (snaps down faster than a normal crouch)
     [SerializeField] private float slideShrinkSpeed = 6f;
 
-    // Stops the player from chaining slides back to back forever
+    // Minimum gap between slides, in seconds
     [SerializeField] private float slideCooldown = 0.5f;
 
-    // The percentage of the players max speed they must be going in order to slide
+    // Fraction of move speed required before a slide is allowed
     [SerializeField] private float slideThreshold = 0.5f;
     
     [Header("Wallrunning Settings")]
-    
-    // Speed the player wallruns at
+
+    // Starting wallrun speed, in units/sec
     [SerializeField] private float wallRunSpeed = 12f;
-    
-    // The rate at which wallrunning speed decays
+
+    // How fast wallrun speed bleeds off, in units/sec^2
     [SerializeField] private float wallRunFriction = 9f;
-    
-    // The most amount of seconds the player can wallrun for
+
+    // Hard cap on wallrun length, in seconds
     [SerializeField] private float maxWallRunTime = 4f;
-    
-    // The speed at which will cancel the wallrun if the player is slower than it
+
+    // Drop below this speed and the wallrun ends
     [SerializeField] private float wallRunExitSpeed = 5f;
-    
-    // Percentage of the players max speed that needs to be reached to wallrun
+
+    // Fraction of move speed required before a wallrun is allowed
     [SerializeField] private float wallRunThreshold = 0.5f;
-    
-    // The distance the wall needs to be from the player in order to start wallrunning
+
+    // How close a wall must be to start/continue a wallrun
     [SerializeField] private float wallCastDist = 1.2f;
-    
-    // Amt of seconds it takes to full tilt cam while wall running
+
+    // Seconds to reach full camera tilt while wallrunning
     [SerializeField] private float tiltSpeed = 0.75f;
-    
-    // Push force away from wall after jump
+
+    // Sideways launch velocity when jumping off a wall
     [SerializeField] private float wallJumpSideForce = 12f;
-    
-    // Push up the wall after jump
+
+    // Upward launch velocity when jumping off a wall
     [SerializeField] private float wallJumpUpForce = 8f;
-    
-    // Amt of seconds in between wall runs
+
+    // Minimum gap between wallruns, in seconds
     [SerializeField] private float wallRunCooldown = 0.25f;
-    
-    // Minimum height required to wall run
+
+    // Minimum clearance below the player to allow a wallrun
     [SerializeField] private float minWallRunHeight = 1.5f;
-    
-    // Angle of the tilt
+
+    // Camera roll angle while wallrunning, in degrees
     [SerializeField] private float tiltAngle = 15;
+
+    // Steepest slope the player can stand on, in degrees
+    [SerializeField] private float maxSlopeAngle = 50f;
     
     // ---------- Cached components ----------
 
@@ -128,21 +132,23 @@ public class PlayerController : MonoBehaviour
 
     private MovementState state;
 
-    // Defines if a player has queued a jump or crouch this frame
+    // Inputs are read in Update and consumed in FixedUpdate
     private bool jumpQueued = false;
     private bool crouchQueued = false;
 
-    // Set when a crouch press cancels a slide, so that still holding the button
+    // Set when a crouch press cancels a slide, so still holding the button
     // afterward doesn't drop the player straight back into a crouch
     private bool crouchHoldBlocked = false;
 
+    // Slide runtime
     private float slideTimer;
     private float slideCooldownTimer;
     private Vector3 slideDirection;
 
+    // Wallrun runtime
     private float wallRunTimer;
     private Vector3 wallNormal;
-    private float targetRotation;
+    private float targetRotation;      // camera roll target, in degrees
     private float wallRunSpeedCurrent;
     private float wallRunCdTimer;
     public bool IsWallRunning => state == MovementState.WallRunning;
@@ -156,50 +162,46 @@ public class PlayerController : MonoBehaviour
         input = controls.Player;
     }
     
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
-    { 
-        // Component gathering
+    {
         rb = GetComponent<Rigidbody>();
         playerCollider = GetComponent<CapsuleCollider>();
 
-        // Physics changes
+        // Physics drives position; rotation is handled manually
         rb.freezeRotation = true;
 
-        // Useful variables
+        // Cache stand/crouch heights once so crouch can lerp between them
         height = playerCollider.height;
         crouchHeight = height / 2f;
         Assert.IsNotNull(Camera.main);
-        cameraHeight = Camera.main.transform.localPosition.y;
+        cameraHeight = cameraTransform.localPosition.y;
         cameraCrouchHeight = cameraHeight / 2f;
 
         state = MovementState.Grounded;
     }
 
-    // Update handles some of the physics and such
+    // Poll inputs here; they're acted on in FixedUpdate
     void Update()
     {
-        // If the player jumps this frame, jump action gets queued
         if (input.Jump.WasPressedThisFrame())
         {
             jumpQueued = true;
         }
 
-        // If the player crouches, crouch action gets queued
         if (input.Crouch.WasPressedThisFrame())
         {
             crouchQueued = true;
         }
     }
 
-    // FixedUpdate handles all of the player physics
+    // All movement physics runs here
     void FixedUpdate()
     {
-        // Ticks down whether the player is sliding or not, so it also covers
-        // the gap between one slide ending and the next being allowed
+        // Tick cooldowns down, including the gap between consecutive slides/wallruns
         slideCooldownTimer -= Time.fixedDeltaTime;
         wallRunCdTimer -= Time.fixedDeltaTime;
-        
+
+        // Apply the extra gravity on top of Unity's built-in gravity
         rb.AddForce(Physics.gravity * (gravityModifier - 1f), ForceMode.Acceleration);
         
         switch (state)
@@ -211,11 +213,12 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    // Eases the camera roll toward its current target every frame
     void LateUpdate()
     {
         Quaternion target = Quaternion.Euler(0f, 0f, targetRotation);
 
-        // Constant angular speed derived from "seconds to full tilt" -> always reaches target
+        // Constant angular speed derived from "seconds to full tilt"
         float degreesThisFrame = (tiltAngle * tiltSpeed) * Time.deltaTime;
 
         cameraTilt.localRotation = Quaternion.RotateTowards(cameraTilt.localRotation, target, degreesThisFrame);
@@ -233,11 +236,10 @@ public class PlayerController : MonoBehaviour
 
     // ---------- Movement states ----------
 
-    // This is that state that handles movement on the ground... shocking.
+    // Walking, sprinting, crouching, jumping, and entering slides
     void GroundedMovement()
     {
-        // If the player has a jump queued from update()
-        // Perform the jump and set the current state to airborne
+        // Consume a queued jump: set vertical velocity and go airborne
         if (jumpQueued)
         {
             Vector3 tempV = rb.linearVelocity;
@@ -247,34 +249,31 @@ public class PlayerController : MonoBehaviour
             state = MovementState.Airborne;
         }
 
-        // This is genuinely shit code but it works so idc
         bool isSprinting = input.Sprint.IsPressed();
 
-        // A crouch that was left over from cancelling a slide only counts again
-        // once the button has actually been let go of
+        // A crouch held over from a cancelled slide only counts again
+        // once the button is released and re-pressed
         if (crouchHoldBlocked && !input.Crouch.IsPressed())
         {
             crouchHoldBlocked = false;
         }
         bool isCrouching = input.Crouch.IsPressed() && !crouchHoldBlocked;
 
-        // By default, the player is walking so the movespeed is default
+        // Default to walk speed
         float currentSpeed = moveSpeed;
 
-        // Apply the change in height (if any) the player receives this frame from crouching
+        // Lerp collider/camera toward stand or crouch height this frame
         ApplyCrouchHeight(isCrouching, crouchShrinkSpeed);
 
-        // A fresh crouch press while sprinting starts a slide. Only ever a press,
-        // never a hold, so that pressing crouch again can cancel it
+        // A fresh crouch press (not a hold) is what can start a slide
         bool slidePressed = crouchQueued;
         crouchQueued = false;
 
-        // Player has to be moving fast enough to slide
+        // Must be moving fast enough to slide
         Vector3 flatVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
         bool fastEnoughToSlide = flatVelocity.magnitude > moveSpeed * slideThreshold;
 
-        // The jump above may have already thrown the player into the air this step,
-        // in which case they shouldn't start sliding through the air
+        // Skip if the jump above already sent us airborne this step
         if (state == MovementState.Grounded && slidePressed && isSprinting
             && fastEnoughToSlide && slideCooldownTimer <= 0f)
         {
@@ -282,26 +281,23 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
-        // Crouching? Decrease movespeed. Checked first because holding both buttons
-        // without a fresh press means crouch walking, not sprinting
+        // Crouch checked before sprint: holding both without a fresh press is crouch-walking
         if (isCrouching)
         {
             currentSpeed = moveSpeed * crouchModifier;
         }
-        // Just sprinting? Increase movespeed
         else if (isSprinting)
         {
             currentSpeed = moveSpeed * sprintModifier;
         }
 
-        // Progress player's movement based on speed
         DoHorizontalMovement(currentSpeed);
     }
 
+    // In the air: try to start a wallrun, otherwise watch for landing
     void AirborneMovement()
     {
-        // A crouch press made mid-air shouldn't be sitting in the queue waiting to
-        // turn into a slide on landing
+        // Discard any crouch press so it can't turn into a slide on landing
         crouchQueued = false;
         
         Vector3 flatVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
@@ -313,16 +309,14 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
-        // If the sphere hits the ground below the player and they aren't still
-        // travelling upwards, they've landed and jumpQueued can be set back to false
+        // Landed once there's ground below and we're no longer rising
         if (IsGrounded() && rb.linearVelocity.y <= 0)
         {
-            // If the player is spamming space, jump is going to be queued for n+1 frame so
-            // The player needs to jump again in order to prevent the input from being nullified
+            // A jump buffered just before landing fires immediately so the input
+            // isn't swallowed; otherwise re-enable jump and hand back to grounded
             if (jumpQueued)
             {
-                // Directly set velocity vector in the y direction in order
-                // to prevent a small weak jump being processed due to player falling
+                // Set velocity directly so a fast fall doesn't weaken the jump
                 Vector3 tempV = rb.linearVelocity;
                 rb.linearVelocity = new Vector3(tempV.x, jumpForce, tempV.z);
                 jumpQueued = false;
@@ -335,38 +329,36 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    // Locked-direction, speed-bleeding slide with a little steering
     void SlidingMovement()
     {
         slideTimer -= Time.fixedDeltaTime;
 
-        // Slides squash down much faster than a normal crouch, otherwise the slide
-        // would be over before the player ever looked like they were sliding
+        // Squash down fast so the slide is visible before it ends
         ApplyCrouchHeight(true, slideShrinkSpeed);
 
         Vector3 currentVelocity = rb.linearVelocity;
         Vector3 flatVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
         float speed = flatVelocity.magnitude;
 
-        // Pressing crouch a second time bails out of the slide. Jumping bails out too,
-        // and jumpQueued is deliberately left alone so that GroundedMovement performs
-        // the jump on the next step
+        // Crouch or jump cancels the slide. jumpQueued is left set so
+        // GroundedMovement performs the jump on the next step
         bool cancelled = crouchQueued || jumpQueued;
         if (crouchQueued)
         {
             crouchQueued = false;
-            // The button is still physically down right now, so don't let the player
-            // land back in a crouch the instant the slide ends
+            // Button is still held, so block dropping straight back into a crouch
             crouchHoldBlocked = true;
         }
 
-        // Out of time, out of speed, or the player asked to stop
+        // End on cancel, timeout, or too slow
         if (cancelled || slideTimer <= 0f || speed < slideExitSpeed)
         {
             EndSlide();
             return;
         }
 
-        // Slid off of a ledge partway through
+        // Slid off a ledge partway through
         if (!IsGrounded())
         {
             EndSlide();
@@ -374,8 +366,7 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
-        // The slide direction is locked in at the start, but the player is allowed to
-        // curve it a little instead of being stuck on rails
+        // Direction is locked at slide start, but allow a little steering off the rails
         Vector2 moveInput = input.Move.ReadValue<Vector2>();
         Vector3 steerDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
         steerDirection.y = 0;
@@ -385,14 +376,15 @@ public class PlayerController : MonoBehaviour
                 slideSteerDegrees * Mathf.Deg2Rad * Time.fixedDeltaTime, 0f).normalized;
         }
 
-        // Bleed off speed over the slide so it always runs out on its own
+        // Bleed off speed so the slide always runs out on its own
         float newSpeed = Mathf.MoveTowards(speed, 0f, slideFriction * Time.fixedDeltaTime);
 
-        // Vertical velocity is left untouched, same as the grounded movement does
+        // Leave vertical velocity alone, same as grounded movement
         rb.linearVelocity = new Vector3(slideDirection.x * newSpeed, currentVelocity.y,
             slideDirection.z * newSpeed);
     }
 
+    // Runs along a wall, tilts the camera, and launches off on jump
     void WallRunningMovement()
     {
         input.Jump.Enable();
@@ -400,6 +392,7 @@ public class PlayerController : MonoBehaviour
         
         wallRunSpeedCurrent = Mathf.MoveTowards(wallRunSpeedCurrent, 0f, wallRunFriction * Time.fixedDeltaTime);
         
+        // Jump off: launch away from the wall, upward, plus some along-wall momentum
         if (jumpQueued)
         {
             rb.linearVelocity = wallNormal * wallJumpSideForce
@@ -407,13 +400,14 @@ public class PlayerController : MonoBehaviour
                                 + AlongWall(wallNormal) * (wallRunSpeedCurrent * 0.5f);
 
             jumpQueued = false;
-            wallRunCdTimer = wallRunCooldown;  // see below
+            wallRunCdTimer = wallRunCooldown;
             targetRotation = 0f;
             input.Jump.Disable();
             state = MovementState.Airborne;
             return;
         }
 
+        // End the wallrun on timeout, lost wall, or too slow
         if (wallRunTimer <= 0f || jumpQueued || !TryDetectWall(out RaycastHit wallHit) || wallRunSpeedCurrent < wallRunExitSpeed)
         {
             targetRotation = 0;
@@ -424,37 +418,36 @@ public class PlayerController : MonoBehaviour
         
         wallNormal = wallHit.normal;
         
-        // Camera Tilt
+        // Roll the camera toward whichever side the wall is on
         float side = Vector3.Dot(wallNormal, transform.right);
         targetRotation = -Math.Sign(side) * tiltAngle;
         
         
         
-        // Apply wall running speed along the wall vector
+        // Move along the wall at the current wallrun speed
         Vector3 wallRunningVelocity = AlongWall(wallNormal) * wallRunSpeedCurrent;
         
-        // Apply a slight amount of force towards the wall to stick the player to it
+        // Nudge toward the wall so the player sticks to it
         wallRunningVelocity += -wallNormal * 1f;
         
-        // Zero out y velocity
+        // No vertical drift while wallrunning
         wallRunningVelocity.y = 0f;
         rb.linearVelocity = wallRunningVelocity;
     }
 
     // -- Slide transitions --
 
-    // Locks in the direction and starting speed of a slide
+    // Locks in slide direction and starting speed
     private void StartSlide()
     {
         Vector3 currentVelocity = rb.linearVelocity;
         Vector3 flatVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
 
-        // Slide along whatever direction the player was already travelling in,
-        // falling back on where they're facing if that somehow comes out as zero
+        // Slide along current travel direction, falling back on facing if it's zero
         Vector3 facing = new Vector3(transform.forward.x, 0, transform.forward.z).normalized;
         slideDirection = flatVelocity.sqrMagnitude > 0.01f ? flatVelocity.normalized : facing;
 
-        // A slide should never be slower than the sprint that led into it
+        // Never slower than the run that led into it
         float entrySpeed = Mathf.Max(flatVelocity.magnitude, slideBoost);
         rb.linearVelocity = new Vector3(slideDirection.x * entrySpeed, currentVelocity.y,
             slideDirection.z * entrySpeed);
@@ -463,8 +456,7 @@ public class PlayerController : MonoBehaviour
         state = MovementState.Sliding;
     }
 
-    // Hands control back to the grounded state. The collider and camera are left where
-    // they are, since GroundedMovement raises them back up on its own
+    // Hands control back to grounded; it raises the collider/camera back up on its own
     private void EndSlide()
     {
         slideTimer = 0f;
@@ -472,7 +464,9 @@ public class PlayerController : MonoBehaviour
         state = MovementState.Grounded;
     }
     
-    // -- Wall Run Transitions
+    // -- Wall run transitions --
+
+    // Locks in the wall and carries in the player's current speed
     private void StartWallRun(RaycastHit wallHit)
     {
         wallRunTimer = maxWallRunTime;
@@ -481,13 +475,15 @@ public class PlayerController : MonoBehaviour
         wallRunSpeedCurrent = Math.Max(horizontalVelocity.magnitude, wallRunSpeed);
         state = MovementState.WallRunning;
     }
-    // -- Wall Run helpers --
+    // -- Wall run helpers --
+
+    // Direction to travel along the wall, oriented to match where the player faces
     private Vector3 AlongWall(Vector3 normal)
     {
-        // The vector that travels along the wall is perpendicular to up and the normal vector of the wall
+        // Along-wall direction is perpendicular to both up and the wall normal
         Vector3 alongWall = Vector3.Cross(normal, Vector3.up).normalized;
         
-        // Find the actual direction we need to move in across the wall
+        // Flip it if it points behind the player
         if (Vector3.Dot(alongWall, transform.forward) < 0)
         {
             alongWall = -alongWall;
@@ -496,17 +492,17 @@ public class PlayerController : MonoBehaviour
         return alongWall;
     }
     
+    // High enough to wallrun when there's no ground within minWallRunHeight below
     private bool HighEnoughToWallRun()
     {
-        // No ground within minWallRunHeight below us = we're high enough
         return !Physics.Raycast(transform.position, Vector3.down, minWallRunHeight, groundLayer);
     }
-    // Casts left and right relative to where the player faces. Returns true if a
-    // wall-like surface is within range, handing back the hit so the caller can use
-    // the normal to steer along the wall.
+
+    // Casts right then left. Returns the first wall-like hit within range so the
+    // caller can steer along its normal.
     private bool TryDetectWall(out RaycastHit wallHit)
     {
-        // Right side first, then left. Only the first wall found matters.
+        // Right side first, then left; first wall found wins
         if (Physics.Raycast(transform.position, transform.right, out wallHit, wallCastDist, wallLayer)
             && IsWallLike(wallHit.normal))
         {
@@ -522,43 +518,40 @@ public class PlayerController : MonoBehaviour
         return false;
     }
 
-    // A wall's normal is roughly horizontal. A near-vertical normal is a floor or
-    // ceiling, not something you can run along.
+    // Wall-like = roughly horizontal normal; near-vertical means floor/ceiling
     private bool IsWallLike(Vector3 normal)
     {
         return Mathf.Abs(Vector3.Dot(normal, Vector3.up)) < 0.1f;
     }
     // ---------- Shared helpers ----------
 
+    // Accelerates horizontal velocity toward the WASD input direction
     private void DoHorizontalMovement(float currentSpeed)
     {
-        // Read input and get movement direction
+        // Build move direction from input relative to facing
         Vector2 moveInput = input.Move.ReadValue<Vector2>();
         Vector3 moveDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
 
-        // Ensure the player isn't going to move in the y direction
+        // Flatten and normalize to a pure direction
         moveDirection.y = 0;
-
-        // Strip the magnitude from the vector and just use it for direction
         moveDirection.Normalize();
 
-        // The end position that the player will be at after moving
+        // Target horizontal velocity for this speed
         Vector3 targetVelocity = moveDirection * currentSpeed;
 
-        // Moving with wasd doesn't touch vertical axis, so when using the current velocity
-        // we have to make sure that its only the horizontal and not both horizontal + vertical
+        // Work on horizontal velocity only so we don't clobber vertical motion
         Vector3 currentVelocity = rb.linearVelocity;
         Vector3 currentHorizontalVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
 
-        // Smoothly move towards the goal ending distance this frame
+        // Accelerate toward the target this frame
         Vector3 newHorizontalVelocity = Vector3.MoveTowards(currentHorizontalVelocity, targetVelocity,
             accelerationSpeed * Time.fixedDeltaTime);
 
-        // Set the velocity of the rigidBody to the new velocity horizontally and maintain vertical
+        // Apply new horizontal velocity, keep vertical untouched
         rb.linearVelocity = new Vector3(newHorizontalVelocity.x, currentVelocity.y, newHorizontalVelocity.z);
     }
 
-    // Moves the collider and camera towards either standing or crouching height
+    // Lerps collider and camera toward stand or crouch height
     private void ApplyCrouchHeight(bool crouched, float shrinkSpeed)
     {
         float heightTarget = crouched ? crouchHeight : height;
@@ -573,19 +566,31 @@ public class PlayerController : MonoBehaviour
         cameraTransform.localPosition = cameraPosition;
     }
 
+    // Resizes the capsule while keeping its bottom (the feet) planted
     private void SetColliderHeight(float newHeight)
     {
         playerCollider.height = newHeight;
         playerCollider.center = new Vector3(0, (newHeight - height) / 2, 0);
     }
 
-    // Sphere cast just under the player's feet. Crouching keeps the bottom of the
-    // capsule in the same place, so this works at any collider height
+    // Sphere cast just below the feet. Crouching keeps the capsule bottom fixed,
+    // so this works at any collider height
     private bool IsGrounded()
     {
         float castDist = 0.35f;
         Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
 
-        return Physics.SphereCast(origin, height / 4f, Vector3.down, out _, castDist, groundLayer);
+        if (Physics.SphereCast(origin, height / 4f, Vector3.down, out RaycastHit hit, castDist, groundLayer))
+        {
+            // Only ground if the surface is flat enough to stand on
+            return Vector3.Angle(hit.normal, Vector3.up) <= maxSlopeAngle;
+        }
+        return false;
+
+        // Old version, kept for reference: same cast without the slope check
+        /*float castDist = 0.35f;
+        Vector3 origin = transform.position - new Vector3(0, (height / 4f) - 0.05f, 0);
+
+        return Physics.SphereCast(origin, height / 4f, Vector3.down, out _, castDist, groundLayer);*/
     }
 }

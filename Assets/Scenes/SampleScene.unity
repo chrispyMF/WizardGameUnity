@@ -186,7 +186,7 @@ Camera:
   m_Depth: -1
   m_CullingMask:
     serializedVersion: 2
-    m_Bits: 4294967295
+    m_Bits: 127
   m_RenderingPath: -1
   m_TargetTexture: {fileID: 0}
   m_TargetDisplay: 0
@@ -207,7 +207,7 @@ Transform:
   m_GameObject: {fileID: 330585543}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: -0.026000023, y: 0.54999995, z: 0.42000008}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -299,7 +299,7 @@ Transform:
   m_GameObject: {fileID: 330860971}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalPosition: {x: 0, y: 0.55, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -867,7 +867,7 @@ GameObject:
   - component: {fileID: 1173414462}
   - component: {fileID: 1173414467}
   - component: {fileID: 1173414466}
-  m_Layer: 0
+  m_Layer: 7
   m_Name: Player
   m_TagString: Player
   m_Icon: {fileID: 0}
@@ -989,7 +989,7 @@ MonoBehaviour:
     serializedVersion: 2
     m_Bits: 64
   cameraTilt: {fileID: 1071047973}
-  cameraTransform: {fileID: 330585546}
+  cameraTransform: {fileID: 330860972}
   moveSpeed: 8
   sprintModifier: 1.75
   crouchModifier: 0.6
@@ -1017,6 +1017,7 @@ MonoBehaviour:
   wallRunCooldown: 0.25
   minWallRunHeight: 2.5
   tiltAngle: 15
+  maxSlopeAngle: 50
 --- !u!54 &1173414467
 Rigidbody:
   m_ObjectHideFlags: 0
