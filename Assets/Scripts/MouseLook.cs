@@ -17,6 +17,7 @@ public class MouseLook : MonoBehaviour
     private float xRotation;
     private bool wasWallRunning;
     private float wallRunYawCenter;
+    private Rigidbody rb;
     
     // Mouse input action
     private InputAction lookAction;
@@ -27,6 +28,7 @@ public class MouseLook : MonoBehaviour
         // Camera setup
         Transform cameraPitch = cameraHolder.transform;
         lookAction = InputSystem.actions.FindAction("Look");
+        rb = player.GetComponent<Rigidbody>();
     }
 
     void OnEnable()
@@ -40,7 +42,7 @@ public class MouseLook : MonoBehaviour
     }
 
     // Update is called once per frame
-    void LateUpdate()
+    /*void Update()
     {
         Vector2 lookInput = lookAction.ReadValue<Vector2>();
 
@@ -67,5 +69,30 @@ public class MouseLook : MonoBehaviour
 
         player.transform.localRotation = Quaternion.Euler(0f, yRotation, 0f);
         cameraHolder.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
+    }*/
+    
+    void Update()
+    {
+        Vector2 lookInput = lookAction.ReadValue<Vector2>();
+        yRotation += lookInput.x * mouseSensitivity;
+        xRotation -= lookInput.y * mouseSensitivity;
+        xRotation = Mathf.Clamp(xRotation, -headClamp, headClamp);
+
+        bool wallRunning = playerController.IsWallRunning;
+        if (wallRunning && !wasWallRunning) wallRunYawCenter = yRotation;
+        if (wallRunning) yRotation = Mathf.Clamp(yRotation, wallRunYawCenter - 90f, wallRunYawCenter + 90f);
+        wasWallRunning = wallRunning;
+    }
+
+// Pitch is visual only, on a non-physics object → smooth at frame rate
+    void LateUpdate()
+    {
+        cameraHolder.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
+    }
+
+// Yaw goes through the Rigidbody so it interpolates instead of snapping
+    void FixedUpdate()
+    {
+        rb.MoveRotation(Quaternion.Euler(0f, yRotation, 0f));
     }
 }
