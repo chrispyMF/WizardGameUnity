@@ -23,6 +23,10 @@ public class PlayerController : MonoBehaviour
     
     [SerializeField] private Transform cameraTransform;
 
+    // Yaw node driven by MouseLook. This is the player's facing direction;
+    // the physics body itself never rotates.
+    [SerializeField] private Transform orientation;
+
     [Header("Movement Settings")]
     // Base walk speed, in units/sec
     [SerializeField] private float moveSpeed = 8f;
@@ -239,8 +243,8 @@ public class PlayerController : MonoBehaviour
         if (state != MovementState.WallRunning)
         {
             Vector3 flat = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
-            float lateral = Vector3.Dot(flat, transform.right);
-            float forward = Vector3.Dot(flat, transform.forward);
+            float lateral = Vector3.Dot(flat, orientation.right);
+            float forward = Vector3.Dot(flat, orientation.forward);
             float tLat = Mathf.Clamp(lateral / moveSpeed, -1f, 1f);
             float tFwd = Mathf.Clamp(forward / moveSpeed, -1f, 1f);
             targetRotationZ = -tLat * movementTiltZ;
@@ -396,7 +400,7 @@ public class PlayerController : MonoBehaviour
 
         // Direction is locked at slide start, but allow a little steering off the rails
         Vector2 moveInput = input.Move.ReadValue<Vector2>();
-        Vector3 steerDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
+        Vector3 steerDirection = orientation.forward * moveInput.y + orientation.right * moveInput.x;
         steerDirection.y = 0;
         if (steerDirection.sqrMagnitude > 0.01f)
         {
@@ -445,7 +449,7 @@ public class PlayerController : MonoBehaviour
         wallNormal = wallHit.normal;
         
         // Roll the camera toward whichever side the wall is on
-        float side = Vector3.Dot(wallNormal, transform.right);
+        float side = Vector3.Dot(wallNormal, orientation.right);
         targetRotationZ = -Math.Sign(side) * tiltAngle;
         
         
@@ -470,7 +474,7 @@ public class PlayerController : MonoBehaviour
         Vector3 flatVelocity = new Vector3(currentVelocity.x, 0, currentVelocity.z);
 
         // Slide along current travel direction, falling back on facing if it's zero
-        Vector3 facing = new Vector3(transform.forward.x, 0, transform.forward.z).normalized;
+        Vector3 facing = new Vector3(orientation.forward.x, 0, orientation.forward.z).normalized;
         slideDirection = flatVelocity.sqrMagnitude > 0.01f ? flatVelocity.normalized : facing;
 
         // Never slower than the run that led into it
@@ -510,7 +514,7 @@ public class PlayerController : MonoBehaviour
         Vector3 alongWall = Vector3.Cross(normal, Vector3.up).normalized;
         
         // Flip it if it points behind the player
-        if (Vector3.Dot(alongWall, transform.forward) < 0)
+        if (Vector3.Dot(alongWall, orientation.forward) < 0)
         {
             alongWall = -alongWall;
         }
@@ -529,13 +533,13 @@ public class PlayerController : MonoBehaviour
     private bool TryDetectWall(out RaycastHit wallHit)
     {
         // Right side first, then left; first wall found wins
-        if (Physics.Raycast(transform.position, transform.right, out wallHit, wallCastDist, wallLayer)
+        if (Physics.Raycast(transform.position, orientation.right, out wallHit, wallCastDist, wallLayer)
             && IsWallLike(wallHit.normal))
         {
             return true;
         }
 
-        if (Physics.Raycast(transform.position, -transform.right, out wallHit, wallCastDist, wallLayer)
+        if (Physics.Raycast(transform.position, -orientation.right, out wallHit, wallCastDist, wallLayer)
             && IsWallLike(wallHit.normal))
         {
             return true;
@@ -556,7 +560,7 @@ public class PlayerController : MonoBehaviour
     {
         // Build move direction from input relative to facing
         Vector2 moveInput = input.Move.ReadValue<Vector2>();
-        Vector3 moveDirection = transform.forward * moveInput.y + transform.right * moveInput.x;
+        Vector3 moveDirection = orientation.forward * moveInput.y + orientation.right * moveInput.x;
 
         // Flatten and normalize to a pure direction
         moveDirection.y = 0;
@@ -619,7 +623,7 @@ public class PlayerController : MonoBehaviour
         Vector2 moveInput = input.Move.ReadValue<Vector2>();
         if (moveInput.sqrMagnitude < 0.01f) return;   // no input = don't touch momentum
 
-        Vector3 wishDir = transform.forward * moveInput.y + transform.right * moveInput.x;
+        Vector3 wishDir = orientation.forward * moveInput.y + orientation.right * moveInput.x;
         wishDir.y = 0;
         wishDir.Normalize();
 

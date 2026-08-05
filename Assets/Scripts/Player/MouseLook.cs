@@ -4,31 +4,29 @@ using UnityEngine.InputSystem;
 public class MouseLook : MonoBehaviour
 {
     [Header("References")]
-    [SerializeField] GameObject player;
-    [SerializeField] GameObject cameraHolder;
-    
+    // Yaw node: the player's facing direction. PlayerController reads movement
+    // direction from this, so it must carry yaw ONLY (no pitch/roll).
+    [SerializeField] private Transform orientation;
+
+    // Pitch node: view-only, child of the orientation node.
+    [SerializeField] private Transform cameraHolder;
+
     [Header("Look Settings")]
     [SerializeField] private float mouseSensitivity = 0.3f;
     [SerializeField] private float headClamp = 89f;
-    
-    // Amount of rotation being applied on the horizontal and vertical axis
     [SerializeField] private PlayerController playerController;
+
     private float yRotation;
     private float xRotation;
     private bool wasWallRunning;
     private float wallRunYawCenter;
-    private Rigidbody rb;
-    
+
     // Mouse input action
     private InputAction lookAction;
-    
-    // Run this when the object exists
+
     void Awake()
     {
-        // Camera setup
-        Transform cameraPitch = cameraHolder.transform;
         lookAction = InputSystem.actions.FindAction("Look");
-        rb = player.GetComponent<Rigidbody>();
     }
 
     void OnEnable()
@@ -41,36 +39,7 @@ public class MouseLook : MonoBehaviour
         lookAction.Disable();
     }
 
-    // Update is called once per frame
-    /*void Update()
-    {
-        Vector2 lookInput = lookAction.ReadValue<Vector2>();
-
-        yRotation += lookInput.x * mouseSensitivity;
-
-        xRotation -= lookInput.y * mouseSensitivity;
-        xRotation = Mathf.Clamp(xRotation, -headClamp, headClamp);
-
-        bool wallRunning = playerController.IsWallRunning;
-
-        // Snapshot the facing direction the instant the wall run begins
-        if (wallRunning && !wasWallRunning)
-        {
-            wallRunYawCenter = yRotation;
-        }
-
-        // While on the wall, you can only look 90 degrees to either side of that
-        if (wallRunning)
-        {
-            yRotation = Mathf.Clamp(yRotation, wallRunYawCenter - 90f, wallRunYawCenter + 90f);
-        }
-
-        wasWallRunning = wallRunning;
-
-        player.transform.localRotation = Quaternion.Euler(0f, yRotation, 0f);
-        cameraHolder.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
-    }*/
-    
+    // Accumulate look input every frame and apply the wallrun yaw clamp
     void Update()
     {
         Vector2 lookInput = lookAction.ReadValue<Vector2>();
@@ -79,20 +48,22 @@ public class MouseLook : MonoBehaviour
         xRotation = Mathf.Clamp(xRotation, -headClamp, headClamp);
 
         bool wallRunning = playerController.IsWallRunning;
+
+        // Snapshot facing the instant the wallrun starts
         if (wallRunning && !wasWallRunning) wallRunYawCenter = yRotation;
+
+        // Only look 90 degrees either side of that while on the wall
         if (wallRunning) yRotation = Mathf.Clamp(yRotation, wallRunYawCenter - 90f, wallRunYawCenter + 90f);
+
         wasWallRunning = wallRunning;
     }
 
-// Pitch is visual only, on a non-physics object → smooth at frame rate
+    // Both yaw and pitch are visual/aim only. Applied every rendered frame,
+    // never through the physics body, so aiming stays smooth regardless of the
+    // physics tick rate (or frame drops below it).
     void LateUpdate()
     {
-        cameraHolder.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
-    }
-
-// Yaw goes through the Rigidbody so it interpolates instead of snapping
-    void FixedUpdate()
-    {
-        rb.MoveRotation(Quaternion.Euler(0f, yRotation, 0f));
+        orientation.localRotation  = Quaternion.Euler(0f, yRotation, 0f);
+        cameraHolder.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
     }
 }
