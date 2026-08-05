@@ -185,6 +185,8 @@ public class PlayerController : MonoBehaviour
 
         // Physics drives position; rotation is handled manually
         rb.freezeRotation = true;
+        Application.targetFrameRate = 120;
+        QualitySettings.vSyncCount = 0;
 
         // Cache stand/crouch heights once so crouch can lerp between them
         height = playerCollider.height;
