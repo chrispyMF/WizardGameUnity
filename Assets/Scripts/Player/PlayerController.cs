@@ -191,7 +191,7 @@ public class PlayerController : MonoBehaviour
         // Cache stand/crouch heights once so crouch can lerp between them
         height = playerCollider.height;
         crouchHeight = height / 2f;
-        Assert.IsNotNull(Camera.main);
+        Assert.IsNotNull(cameraTransform);
         cameraHeight = cameraTransform.localPosition.y;
         cameraCrouchHeight = cameraHeight / 2f;
 
